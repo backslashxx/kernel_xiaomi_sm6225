@@ -12,8 +12,8 @@ MDIR := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 $(info -- KDIR: $(KDIR))
 $(info -- MDIR: $(MDIR))
 
-# compliant to last upstream kernel change as of 2a60b28
-CFLAGS_ksu.o += -DKSU_VERSION=32733
+# compliant to last upstream kernel change as of 4fa3fc7
+CFLAGS_ksu.o += -DKSU_VERSION=32747
 
 KSU_PACKAGE_NAME := me.weishu.kernelsu
 KSU_EXPECTED_SIZE := 0x033b
@@ -108,6 +108,10 @@ CFLAGS_ksu.o += $(call cc-option, -std=gnu11)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu17)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu23)
 CFLAGS_ksu.o += $(call cc-option, -std=gnu2y)
+
+# none of the code here uses it, however, this beraks compilation
+# on 3.x kernels as some headers still expose 'extern inline'
+CFLAGS_ksu.o += $(call cc-option, -fgnu89-inline)
 
 #ifeq ($(shell $(CC) -v 2>&1 | grep -q 'clang'; echo $$?),0)
 # $(info -- KernelSU/CC: clang!)

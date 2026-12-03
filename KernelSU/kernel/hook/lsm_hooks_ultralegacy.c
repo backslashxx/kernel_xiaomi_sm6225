@@ -15,49 +15,47 @@
 
 static uintptr_t selinux_ops_addr = 0x0;
 
-static int (*orig_setprocattr)(struct task_struct *p, char *name, void *value, size_t size) __read_mostly = nullptr;
+static void *orig_setprocattr __read_mostly = nullptr;
 static int ksu_setprocattr(struct task_struct *p, char *name, void *value, size_t size)
 {
 	ksu_hide_setprocattr_inline(name, value, size);
-	return orig_setprocattr(p, name, value, size);
+	return reinterpret_fp(ksu_setprocattr, orig_setprocattr)(p, name, value, size);
 }
 
-static int (*orig_inode_setxattr)(struct dentry *dentry, const char *name, const void *value, size_t size, int flags) __read_mostly = nullptr;
+static void *orig_inode_setxattr __read_mostly = nullptr;
 static int ksu_inode_setxattr(struct dentry *dentry, const char *name, const void *value, size_t size, int flags)
 {
 	ksu_hide_setxattr_inline(name, value, size);
-	return orig_inode_setxattr(dentry, name, value, size, flags);
+	return reinterpret_fp(ksu_inode_setxattr, orig_inode_setxattr)(dentry, name, value, size, flags);
 }
 
-static int (*orig_inode_rename) (struct inode *old_dir, struct dentry *old_dentry,
-			     struct inode *new_dir, struct dentry *new_dentry) __read_mostly = nullptr;
-static int ksu_inode_rename(struct inode *old_inode, struct dentry *old_dentry,
-			    struct inode *new_inode, struct dentry *new_dentry)
+static void *orig_inode_rename __read_mostly = nullptr;
+static int ksu_inode_rename(struct inode *old_inode, struct dentry *old_dentry, struct inode *new_inode, struct dentry *new_dentry)
 {
 	ksu_rename_observer(old_dentry, new_dentry);
-	return orig_inode_rename(old_inode, old_dentry, new_inode, new_dentry);
+	return reinterpret_fp(ksu_inode_rename, orig_inode_rename)(old_inode, old_dentry, new_inode, new_dentry);
 }
 
-static int (*orig_task_fix_setuid) (struct cred *new, const struct cred *old, int flags) __read_mostly = nullptr;
+static void *orig_task_fix_setuid __read_mostly = nullptr;
 static int ksu_task_fix_setuid(struct cred *new, const struct cred *old, int flags)
 {
 	// see sys_setresuid
 	if (flags == LSM_SETID_RES)
 		ksu_handle_setresuid_cred(new, old);
 
-	return orig_task_fix_setuid(new, old, flags);
+	return reinterpret_fp(ksu_task_fix_setuid, orig_task_fix_setuid)(new, old, flags);
 }
 
-static int (*orig_file_permission) (struct file *file, int mask) __read_mostly = nullptr;
+static void *orig_file_permission __read_mostly = nullptr;
 static int ksu_file_permission(struct file *file, int mask)
 {
 	if (unlikely(ksu_vfs_read_hook))
 		ksu_install_rc_hook(file);
 
-	return orig_file_permission(file, mask);
+	return reinterpret_fp(ksu_file_permission, orig_file_permission)(file, mask);
 }
 
-static int (*orig_bprm_set_creds)(struct linux_binprm *bprm) __read_mostly = nullptr;
+static void *orig_bprm_set_creds __read_mostly = nullptr;
 static int ksu_bprm_set_creds(struct linux_binprm *bprm)
 {
 	if (!is_init(current_cred()))
@@ -73,7 +71,7 @@ static int ksu_bprm_set_creds(struct linux_binprm *bprm)
 	escape_to_root_forced(); // give this context all permissions
 
 bprm_set_creds:
-	return orig_bprm_set_creds(bprm);
+	return reinterpret_fp(ksu_bprm_set_creds, orig_bprm_set_creds)(bprm);
 }
 
 static __nocfi bool verify_selinux_cred_free(void *fn_ptr)
@@ -342,13 +340,6 @@ static void ksu_decide_inode_setxattr(bool sh_hooked)
 	if (!sh_hooked)
 		return;
 	LSM_HACK_RESTORE(inode_setxattr);
-}
-
-static void ksu_decide_setprocattr(bool sh_hooked)
-{
-	if (!sh_hooked)
-		return;
-	LSM_HACK_RESTORE(setprocattr);
 }
 
 static inline void ksu_register_lsm_hook(void)

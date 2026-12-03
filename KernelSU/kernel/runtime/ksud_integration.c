@@ -673,7 +673,7 @@ static void stop_init_rc_hook()
 	ksu_disable_vfs_read_branch();
 	ksu_disable_preinit_branch(nullptr);
 
-	kthread_run(ksu_hook_watchdog, NULL, "watchdog");
+	kthread_run(ksu_hook_watchdog, nullptr, "kthread");
 }
 
 static void ksu_stop_input_hook_runtime()

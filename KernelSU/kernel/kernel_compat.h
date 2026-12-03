@@ -35,11 +35,11 @@
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 5, 0)
-static void ksu_do_nothing(void *unused) { };
+static void __do_nothing(void *unused) { };
 __weak void kick_all_cpus_sync(void)
 {
 	smp_mb();
-	smp_call_function(ksu_do_nothing, NULL, 1);
+	smp_call_function(__do_nothing, nullptr, 1);
 }
 #endif
 
@@ -48,7 +48,7 @@ __weak void kick_all_cpus_sync(void)
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
-static void *ksu_kvmalloc(size_t bytes, gfp_t flags)
+static void *kvmalloc_compat(size_t bytes, gfp_t flags)
 {
 	void *p = kmalloc(bytes, flags);
 	if (p)
@@ -59,9 +59,9 @@ static void *ksu_kvmalloc(size_t bytes, gfp_t flags)
 
 	return vmalloc(bytes);
 }
-#define kvmalloc ksu_kvmalloc
+#define kvmalloc kvmalloc_compat
 
-static void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
+static void *kvmalloc_array_compat(size_t n, size_t size, gfp_t flags)
 {
 	size_t bytes;
 	if (check_mul_overflow(n, size, &bytes))
@@ -69,16 +69,16 @@ static void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
 
 	return kvmalloc(bytes, flags);
 }
-#define kvmalloc_array ksu_kvmalloc_array
+#define kvmalloc_array kvmalloc_array_compat
 
-static void ksu_kvfree(const void *buf)
+static void kvfree_compat(const void *buf)
 {
 	if (is_vmalloc_addr(buf))
 		vfree(buf);
 	else
 		kfree(buf);
 }
-#define kvfree ksu_kvfree
+#define kvfree kvfree_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 18, 0)
@@ -157,7 +157,7 @@ static __always_inline long ksu_copy_from_user_nofault(void *dst, const void __u
 	set_fs(old_fs);
 	return ret ? -EFAULT : 0;
 }
-#define copy_from_user_nofault ksu_copy_from_user_nofault
+#define copy_from_user_nofault(dst, src, sz)	ksu_copy_from_user_nofault(dst, src, sz)
 #endif
 
 /**
@@ -173,7 +173,7 @@ static __always_inline long copy_from_user_retry(void *to, const void __user *fr
 	// we faulted! fallback to slow path
 	return copy_from_user(to, from, count);
 }
-#define copy_from_user copy_from_user_retry
+#define copy_from_user(to, from, cnt)	copy_from_user_retry(to, from, cnt)
 
 /**
  * memmove_user(): memmove user memory through a temp buffer
@@ -209,7 +209,7 @@ static __always_inline long memmove_user(void __user *dst, const void __user *sr
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
-static ssize_t ksu_kernel_read_compat(struct file *file, void *buf, size_t count, loff_t *pos)
+static ssize_t kernel_read_compat(struct file *file, void *buf, size_t count, loff_t *pos)
 {
 	mm_segment_t old_fs = get_fs();
 	set_fs(get_ds());
@@ -217,9 +217,9 @@ static ssize_t ksu_kernel_read_compat(struct file *file, void *buf, size_t count
 	set_fs(old_fs);
 	return result;
 }
-#define kernel_read ksu_kernel_read_compat
+#define kernel_read(file, buf, cnt, pos) kernel_read_compat(file, buf, cnt, pos)
 
-static ssize_t ksu_kernel_write_compat(struct file *file, const void *buf, size_t count, loff_t *pos)
+static ssize_t kernel_write_compat(struct file *file, const void *buf, size_t count, loff_t *pos)
 {
 	mm_segment_t old_fs = get_fs();
 	set_fs(get_ds());
@@ -227,7 +227,7 @@ static ssize_t ksu_kernel_write_compat(struct file *file, const void *buf, size_
 	set_fs(old_fs);
 	return res;
 }
-#define kernel_write ksu_kernel_write_compat
+#define kernel_write(file, buf, cnt, pos) kernel_write_compat(file, buf, cnt, pos)
 #endif // < 4.14
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)
@@ -241,14 +241,14 @@ static ssize_t ksu_kernel_write_compat(struct file *file, const void *buf, size_
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)
-static __nocfi struct file *ksu_dentry_open(const struct path *path, int flags, const struct cred *cred)
+static __nocfi struct file *dentry_open_compat(const struct path *path, int flags, const struct cred *cred)
 {
 	// new type: struct file * dentry_open(const struct path *, int, const struct cred *);
 	extern typeof(dentry_open) dentry_open;
-	if (!__builtin_types_compatible_p(typeof(dentry_open), typeof(ksu_dentry_open)))
+	if (!__builtin_types_compatible_p(typeof(dentry_open), typeof(dentry_open_compat)))
 		goto old_fn;
 
-	typeof(ksu_dentry_open) *fn_new = (void *)&dentry_open;
+	typeof(dentry_open_compat) *fn_new = (void *)&dentry_open;
 	return fn_new(path, flags, cred);
 
 old_fn:; // old type: struct file * dentry_open(struct dentry *, struct vfsmount *, int, const struct cred *);
@@ -260,7 +260,7 @@ old_fn:; // old type: struct file * dentry_open(struct dentry *, struct vfsmount
 	path_get((void *)path); // unqual
 	return fn_old((*path).dentry, (*path).mnt, flags, cred);
 }
-#define dentry_open ksu_dentry_open
+#define dentry_open dentry_open_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
@@ -351,12 +351,12 @@ struct user_arg_ptr {
 
 #ifndef untagged_addr
 #ifdef CONFIG_ARM64
-static __always_inline __s64 ksu_sign_extend64(__u64 value, int index)
+static __always_inline __s64 __sign_extend64(__u64 value, int index)
 {
 	__u8 shift = 63 - index;
 	return (__s64)(value << shift) >> shift;
 }
-#define untagged_addr(addr) ksu_sign_extend64((__u64)addr, 55)
+#define untagged_addr(addr) __sign_extend64((__u64)addr, 55)
 #else
 #define untagged_addr(addr) (addr)
 #endif
@@ -377,7 +377,7 @@ __weak void ext4_unregister_sysfs(struct super_block *sb)
  * restricted, "The behavior is undefined if the string buffers overlap."
  * discardable since 4.16: https://github.com/torvalds/linux/commit/08a77676f9c5
  */
-static ssize_t ksu_strscpy(char *restrict dest, const char *restrict src, size_t count)
+static ssize_t strscpy_compat(char *restrict dest, const char *restrict src, size_t count)
 {
 	if (!count)
 		return -E2BIG;
@@ -394,12 +394,12 @@ static ssize_t ksu_strscpy(char *restrict dest, const char *restrict src, size_t
 	dest[count - 1] = 0;
 	return -E2BIG;
 }
-#define strscpy ksu_strscpy
+#define strscpy strscpy_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 2, 0) && !defined(strscpy_pad)
 // https://elixir.bootlin.com/linux/v5.2-rc1/source/lib/string.c#L259
-static ssize_t ksu_strscpy_pad(char *dest, const char *src, size_t count)
+static ssize_t strscpy_pad_compat(char *dest, const char *src, size_t count)
 {
 	ssize_t written = strscpy(dest, src, count);
 	if (written < 0 || written == count - 1)
@@ -407,18 +407,17 @@ static ssize_t ksu_strscpy_pad(char *dest, const char *src, size_t count)
 	memset(dest + written + 1, 0, count - written - 1);
 	return written;
 }
-#define strscpy_pad ksu_strscpy_pad
+#define strscpy_pad strscpy_pad_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0)
 // https://elixir.bootlin.com/linux/v3.16/source/lib/string.c#L305
-static char *ksu_strchrnul(const char *s, int c)
+__weak char *strchrnul(const char *s, int c)
 {
 	while (*s && *s != (char)c)
 		s++;
 	return (char *)s;
 }
-#define strchrnul ksu_strchrnul
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
@@ -427,7 +426,7 @@ static char *ksu_strchrnul(const char *s, int c)
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION (5, 16, 0)
-static inline struct file *anon_inode_getfile_unqual(const char *name,
+static __always_inline struct file *anon_inode_getfile_unqual(const char *name,
 				const struct file_operations *fops,
 				void *priv, int flags)
 {
@@ -458,17 +457,16 @@ do {						\
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0) && !defined(KSU_HAS_ITERATE_DIR)
 struct dir_context { const filldir_t actor; loff_t pos; };
 // #define iterate_dir(file, ctx) vfs_readdir(file, (ctx)->actor, ctx)
-static int ksu_iterate_dir(struct file *file, struct dir_context *ctx)
+static int iterate_dir_compat(struct file *file, struct dir_context *ctx)
 {
-	extern int vfs_readdir(struct file *file, filldir_t filler, void *buf);
-
 	// torvalds/linux bb6f619b3a49f940d7478112500da312d70866eb
+	extern int vfs_readdir(struct file *file, filldir_t filler, void *buf);
 	ctx->pos = file->f_pos;
 	int ret = vfs_readdir(file, ctx->actor, ctx);
 	file->f_pos = ctx->pos;
 	return ret;
 }
-#define iterate_dir ksu_iterate_dir
+#define iterate_dir iterate_dir_compat
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 18, 0)
@@ -488,20 +486,29 @@ __weak char *bin2hex(char *dst, const void *src, size_t count)
 #define selinux_cred(cred) ((cred)->security)
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0)
+static __always_inline u32 current_sid_compat(void)
+{
+	const struct task_security_struct *tsec = selinux_cred(current_cred());
+	return tsec->sid;
+}
+#define current_sid current_sid_compat
+#endif
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION (4, 15, 0)
 __weak void groups_sort(struct group_info *group_info) { } // no-op
 #endif
 
 #ifndef U16_MAX
-#define	U16_MAX	((u16)(~0U))
+#define	U16_MAX		((u16)(~0U))
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION (4, 16, 0)
-#define __poll_t unsigned __bitwise
+#define __poll_t	unsigned __bitwise
 #endif // more portable than typedef
 
 #ifndef in_compat_syscall
-#define in_compat_syscall() is_compat_task()
+#define in_compat_syscall()	is_compat_task()
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION (4, 12, 0) && !defined(EPOLLIN)
@@ -523,13 +530,10 @@ __weak void groups_sort(struct group_info *group_info) { } // no-op
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION (3, 17, 0)
-static inline u64 ksu_ktime_get_ns(void) { return ktime_to_ns(ktime_get()); }
-#define ktime_get_ns ksu_ktime_get_ns
+#define ktime_get_ns() ({ ktime_to_ns(ktime_get()); })
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION (3, 4, 0)
-// this is okay for current use
-// #define vm_mmap(__unused, addr, len, prot, flag, offset) sys_mmap_pgoff(addr, len, prot, flag, 0, offset >> PAGE_SHIFT)
 __weak unsigned long vm_mmap(struct file *file, unsigned long addr, unsigned long len,
 			unsigned long prot, unsigned long flags, unsigned long offset)
 {
@@ -546,31 +550,23 @@ __weak unsigned long vm_mmap(struct file *file, unsigned long addr, unsigned lon
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION (3, 9, 0)
-static inline int __must_check ksu_kref_get_unless_zero(struct kref *kref)
-{ 
-	return atomic_add_unless(&kref->refcount, 1, 0); 
-}
-#define kref_get_unless_zero ksu_kref_get_unless_zero
-#endif // < 3.9
+#define kref_get_unless_zero(kref) ({ atomic_add_unless(&(kref)->refcount, 1, 0); })
+#endif
 
 /**
  *  kver agnostic workaround for < 3.14's CONFIG_UIDGID_STRICT_TYPE_CHECKS=n
- *
- *  - force dereferences an unsigned int (uid_t)
  *  - redefines current_uid / current_euid macros
  *
  * ref
  *  - https://elixir.bootlin.com/linux/v3.13/source/include/linux/uidgid.h
  *  - https://elixir.bootlin.com/linux/v3.13/source/include/linux/cred.h#L331
  */
-#define ksu_get_uid_t(x) *(unsigned int *)&(x)
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION (3, 14, 0)
 #undef current_uid
 #undef current_euid
-typedef struct { uid_t val; } ksu_kuid_t;
-static inline ksu_kuid_t current_uid() { return *(ksu_kuid_t *)(&current_cred()->uid); }
-static inline ksu_kuid_t current_euid() { return *(ksu_kuid_t *)(&current_cred()->euid); }
+typedef struct { uid_t val; } compat_kuid_t;
+#define current_uid()	({ *(compat_kuid_t *)(&current_cred()->uid); })
+#define current_euid()	({ *(compat_kuid_t *)(&current_cred()->euid); })
 #endif // < 3.14
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 5, 0)
@@ -587,14 +583,14 @@ static __nocfi struct user_struct *ksu_alloc_uid(uid_t uid)
 new_fn:;
 	/**
 	 * HACK: some kernels does NOT have kuid_t typedef, it wont compile.
-	 * either way uid_t == kuid_t == ksu_kuid_t, so use a dummy struct
-	 * doesn't rly matter, just explicitness, an excuse to use ksu_kuid_t
+	 * either way uid_t == kuid_t == compat_kuid_t, so use a dummy struct
+	 * doesn't rly matter, just explicitness, an excuse to use compat_kuid_t
 	 */
-	struct user_struct *(*fn_new)(ksu_kuid_t uid) = (void *)&alloc_uid;
-	ksu_kuid_t kuid = { .val = uid };
+	struct user_struct *(*fn_new)(compat_kuid_t uid) = (void *)&alloc_uid;
+	compat_kuid_t kuid = { .val = uid };
 	return fn_new(kuid);
 }
-#define alloc_uid(kuid) ksu_alloc_uid(ksu_get_uid_t(kuid))
+#define alloc_uid(kuid) ksu_alloc_uid(reinterpret_as(uid_t, kuid))
 #endif
 
 #if defined(CONFIG_KEYS) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 2, 0)
