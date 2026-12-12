@@ -131,15 +131,10 @@ bail:;
 	return nullptr;
 }
 
-// only call me inside stop_machine!
-static int create_landing_pad_kernel_core(void *input)
+static int create_landing_pad_kernel_core(uintptr_t *input)
 {
 	uintptr_t *target_p = input;
 	const uintptr_t target = *target_p;
-
-//	assert that we are inside stop_machine
-//	if (!irqs_disabled() || !(current->flags & PF_KTHREAD) || preemptible())
-//		return -EPERM;
 
 	uint32_t ibuf; // test that target is reachable
 	if (!!copy_from_kernel_nofault(&ibuf, (void *)target, sizeof(uint32_t))) {
@@ -174,7 +169,7 @@ static int create_landing_pad_kernel_core(void *input)
 	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
 #endif
 
-	int res = arm64_insn_patch_text(arr_addr, arr_insn, 4);
+	int res = arm64_insn_patch_text_multi(arr_addr, arr_insn, 4);
 	if (res) {
 		pr_info("%s: err: %d\n", __func__, res);
 		return res;
@@ -189,20 +184,65 @@ static int create_landing_pad_kernel_core(void *input)
 
 static DEFINE_MUTEX(trampoline_routine_mutex);
 
+static void tt_spin_wait(void *data)
+{
+	constexpr int sync_acq = 0;
+	constexpr int sync_rel = 1;
+	struct stop_counter_ctx { int entered; int release; int remaining; };
+	struct stop_counter_ctx *ctx = data;
+
+	__atomic_fetch_add(&ctx->entered, 1, __ATOMIC_SEQ_CST);
+	while (__atomic_load_n(&ctx->release, __ATOMIC_SEQ_CST) == sync_acq)
+		cpu_relax();
+
+	/* do nothing */
+
+	__atomic_fetch_sub(&ctx->remaining, 1, __ATOMIC_SEQ_CST);
+}
+
 nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 {
+	uintptr_t target_copy = target;
 	if (!target)
 		return 0x0;
 
-	mutex_lock_guard(&trampoline_routine_mutex);
-	might_sleep();
+	constexpr int sync_acq = 0;
+	constexpr int sync_rel = 1;
+	struct stop_counter_ctx { int entered; int release; int remaining; };
+	struct stop_counter_ctx ctx;
 
-	uintptr_t target_copy = target;
-	int ret = stop_machine(create_landing_pad_kernel_core, (void *)&target_copy, nullptr);
+	mutex_lock_guard(&trampoline_routine_mutex);
+
+	cpu_hotplug_disable();
+	volatile int other_cpus = num_online_cpus() - 1;
+	if (other_cpus <= 0)
+		other_cpus = 0;
+
+	// single core?
+	if (!other_cpus) {
+		cpu_hotplug_enable();
+		return create_landing_pad_kernel_core(&target_copy);
+	}
+
+	__atomic_store_n(&ctx.entered, 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&ctx.release, sync_acq, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&ctx.remaining, other_cpus, __ATOMIC_SEQ_CST);
+
+	smp_call_function(tt_spin_wait, (void *)&ctx, false);
+	while (__atomic_load_n(&ctx.entered, __ATOMIC_SEQ_CST) != other_cpus)
+		cpu_relax();
+
+	int ret = create_landing_pad_kernel_core(&target_copy);
+
+	__atomic_store_n(&ctx.release, sync_rel, __ATOMIC_SEQ_CST);
+	while (__atomic_load_n(&ctx.remaining, __ATOMIC_SEQ_CST) > 0)
+		cpu_relax();
+
+	cpu_hotplug_enable();
 	if (ret)
 		return 0x0;
 
-	// success!
+	kick_all_cpus_sync();
 	return target_copy;
 }
 
@@ -263,13 +303,11 @@ nodiscard static uintptr_t create_landing_pad_local(uintptr_t target)
 	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
 #endif
 
-	// this is something we own, we can skip stop_machine, nbd
-	int res = arm64_insn_patch_text_multi(arr_addr, arr_insn, 4);
+	int res = arm64_insn_patch_text(arr_addr, arr_insn, 4);
 	if (res) {
 		pr_info("%s: err: %d\n", __func__, res);
 		return 0x0;
 	}
-	kick_all_cpus_sync();
 
 	arm64_nop_bank_curr++; // bump
 	ptrdiff_t delta = (ptrdiff_t)trampoline_start - (ptrdiff_t)target;
