@@ -43,16 +43,8 @@ static_assert(1 == 0, "LE only!");
  *  Changelog:
  *	- init, move shit here (261211)
  */
+static DEFINE_MUTEX(arm64_patch_mutex);
 
-// TODO: fucking handroll this via C11 atomics + smp_call_function
-#if 1 // wip
-/**
- * vmap/vunmap called inside stop_machine!
- * illegal context, works fine in practice, we'll keep it for oot
- *
- * this path is only entered by code cave scan, and I have
- * no proper way to do it. We'll take the risk.
- */
 static int arm64_patch_text_nosync_vmap(void *addr_in, u32 insn)
 {
 	uintptr_t addr = (uintptr_t)addr_in;
@@ -80,31 +72,50 @@ static int arm64_patch_text_nosync_vmap(void *addr_in, u32 insn)
 	__clear_cache_range(addr_in, 4);
 	return ret;
 }
-#define aarch64_insn_patch_text_nosync arm64_patch_text_nosync_vmap
-#endif
 
-// custom abstractions for aarch64_insn_patch_text_nosync
 static int arm64_insn_patch_text_multi(void *addrs[], u32 insns[], int cnt)
 {
 	int res = 0;
 	for (int i = 0; i < cnt; i++) {
-		res = aarch64_insn_patch_text_nosync(addrs[i], insns[i]);
+		res = arm64_patch_text_nosync_vmap(addrs[i], insns[i]);
 		if (res) break;
 	}
 	return res;
 }
 
-static int arm64_insn_patch_text_stop_machine(void *data)
+/*
+ * NOTE: hand-rolled atomics+IPI synchronization, not stop_machine
+ * good enough for what we need.
+ *
+ * - not recommended for hotpatching multi-insn, hot code paths
+ */
+static void do_spin_wait_flush_fn(void *data)
 {
-	struct patch_args { void *addrs_p; void *insns_p; int cnt; };
-	struct patch_args *args = data;
-	return arm64_insn_patch_text_multi(args->addrs_p, args->insns_p, args->cnt);
+	constexpr int sync_acq = 0;
+	constexpr int sync_rel = 1;
+	struct stop_counter_ctx { void *insn_p; int entered; int release; int remaining; };
+	struct stop_counter_ctx *ctx = data;
+
+	__atomic_fetch_add(&ctx->entered, 1, __ATOMIC_SEQ_CST);
+	while (__atomic_load_n(&ctx->release, __ATOMIC_SEQ_CST) == sync_acq)
+		cpu_relax();
+
+	// for now this hsould be fine
+	// assumption is that insn_p is a ptr sequence.
+	__clear_cache_range(ctx->insn_p, PAGE_SIZE);
+	__atomic_fetch_sub(&ctx->remaining, 1, __ATOMIC_SEQ_CST);
 }
 
 static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 {
+	constexpr int sync_acq = 0;
+	constexpr int sync_rel = 1;
+	struct stop_counter_ctx { void *insn_p; int entered; int release; int remaining; };
+	struct stop_counter_ctx ctx;
 	if (cnt <= 0)
 		return -EINVAL;
+
+	mutex_lock_guard(&arm64_patch_mutex);
 
 	/**
 	 * TODO: handle special case for 8 and 16 byte atomic writes (aligned)
@@ -114,22 +125,45 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	 * - then __clear_cache + kick_all_cpus_sync
 	 */
 	if (cnt == 1) {
-		int ret = aarch64_insn_patch_text_nosync(addrs[0], insns[0]);
+		int ret = arm64_patch_text_nosync_vmap(addrs[0], insns[0]);
 		kick_all_cpus_sync();
 		return ret;
 	}
 
-	// check if already in stop_machine (code cave scan)
-	if (irqs_disabled() && !preemptible() && (current->flags & PF_KTHREAD))
-		return arm64_insn_patch_text_multi(addrs, insns, cnt);
+	cpu_hotplug_disable();
+	volatile int other_cpus = num_online_cpus() - 1;
+	if (other_cpus <= 0)
+		other_cpus = 0;
 
-	struct patch_args { void *addrs_p; void *insns_p; int cnt; };
-	struct patch_args args = {
-		.addrs_p = (void *)addrs,
-		.insns_p = (void *)insns,
-		.cnt = cnt
-	};
-	return stop_machine(arm64_insn_patch_text_stop_machine, (void *)&args, nullptr);
+	// single core?
+	if (!other_cpus) {
+		cpu_hotplug_enable();
+		return arm64_insn_patch_text_multi(addrs, insns, cnt);
+	}
+
+	__atomic_store_n(&ctx.entered, 0, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&ctx.release, sync_acq, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&ctx.remaining, other_cpus, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&ctx.insn_p, addrs[0], __ATOMIC_SEQ_CST);
+
+	// spin-wait other cpus
+	smp_call_function(do_spin_wait_flush_fn, &ctx, false);
+
+	// wait for other cpus
+	while (__atomic_load_n(&ctx.entered, __ATOMIC_SEQ_CST) != other_cpus)
+		cpu_relax();
+
+	int ret = arm64_insn_patch_text_multi(addrs, insns, cnt);
+
+	// we're done!
+	__atomic_store_n(&ctx.release, sync_rel, __ATOMIC_SEQ_CST);
+
+	// wait for everyone else to finish
+	while (__atomic_load_n(&ctx.remaining, __ATOMIC_SEQ_CST) > 0)
+		cpu_relax();
+
+	cpu_hotplug_enable();
+	return ret;
 }
 
 // https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/B--Branch-
