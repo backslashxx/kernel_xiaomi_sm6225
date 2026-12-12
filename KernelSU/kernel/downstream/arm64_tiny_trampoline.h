@@ -58,7 +58,7 @@ static_assert(1 == 0, "LE only!");
  *  Changelog:
  *	- something something, init (2611XX)
  *	- blah blah, forgot to create logs (2612XX)
- *	- hand-roll IPI+atomics for cave code scan (261212)
+ *	- hold text_mutex + code_cave scan inside IPI+atomics, minimizes critical window atleast (261213)
  */
 static void generate_trampoline(uint32_t buf[], uint64_t target)
 {
@@ -73,7 +73,7 @@ static void generate_trampoline(uint32_t buf[], uint64_t target)
 }
 
 // looks for code cave inside __entry_text_start[], __entry_text_end[];
-nodiscard static void *hunt_entry_text_code_cave(void)
+nodiscard static void *hunt_entry_text_code_cave(void *__unused)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)
 	extern char __entry_text_start[], __entry_text_end[];
@@ -91,7 +91,6 @@ nodiscard static void *hunt_entry_text_code_cave(void)
 		return nullptr;
 #endif
 
-	// d503201f
 	uintptr_t start = entry_text_start_p;
 	uintptr_t end = entry_text_end_p;
 	uintptr_t curr = start;
@@ -148,7 +147,7 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 		return -ENOENT;
 	}
 
-	void *cave_end = hunt_entry_text_code_cave();
+	void *cave_end = smp_run_cpus_parked(hunt_entry_text_code_cave, nullptr, nullptr, nullptr);
 	if (!cave_end) {
 		pr_info("%s: no sizeable code cave found!\n", __func__);
 		return -ENOSPC;
@@ -175,11 +174,13 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
 #endif
 
-	int res = arm64_insn_patch_text_nosync(arr_addr, arr_insn, 4);
+	int res = arm64_insn_patch_text_nosync_multi(arr_addr, arr_insn, 4);
 	if (res) {
 		pr_info("%s: err: %d\n", __func__, res);
 		return res;
 	}
+	__clear_cache_range((void *)trampoline_start, 16);
+	kick_all_cpus_sync();
 
 	ptrdiff_t delta = (ptrdiff_t)trampoline_start - (ptrdiff_t)target;
 	pr_info("%s: trampoline: 0x%lx target: 0x%lx delta: %ld bytes\n", __func__, trampoline_start, target, __builtin_labs(delta));
@@ -190,62 +191,18 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 
 static DEFINE_MUTEX(trampoline_routine_mutex);
 
-static void tt_spin_wait(void *data)
-{
-	constexpr int sync_acq = 0;
-	constexpr int sync_rel = 1;
-	struct stop_counter_ctx { int entered; int release; int remaining; };
-	struct stop_counter_ctx *ctx = data;
-
-	__atomic_fetch_add(&ctx->entered, 1, __ATOMIC_SEQ_CST);
-	while (__atomic_load_n(&ctx->release, __ATOMIC_SEQ_CST) == sync_acq)
-		cpu_relax();
-
-	/* do nothing */
-
-	__atomic_fetch_sub(&ctx->remaining, 1, __ATOMIC_SEQ_CST);
-}
-
+// NOTE: holds text_mutex for the whole routine
 nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 {
 	uintptr_t target_copy = target;
 	if (!target)
 		return 0x0;
 
-	constexpr int sync_acq = 0;
-	constexpr int sync_rel = 1;
-	struct stop_counter_ctx { int entered; int release; int remaining; };
-	struct stop_counter_ctx ctx;
-
 	mutex_lock_guard(&trampoline_routine_mutex);
+	mutex_lock_guard(text_mutex_p);
 
-	cpu_hotplug_disable();
-	volatile int other_cpus = num_online_cpus() - 1;
-	if (other_cpus <= 0)
-		other_cpus = 0;
-
-	// single core?
-	if (!other_cpus) {
-		cpu_hotplug_enable();
-		return create_landing_pad_kernel_core(&target_copy);
-	}
-
-	__atomic_store_n(&ctx.entered, 0, __ATOMIC_SEQ_CST);
-	__atomic_store_n(&ctx.release, sync_acq, __ATOMIC_SEQ_CST);
-	__atomic_store_n(&ctx.remaining, other_cpus, __ATOMIC_SEQ_CST);
-
-	smp_call_function(tt_spin_wait, (void *)&ctx, false);
-	while (__atomic_load_n(&ctx.entered, __ATOMIC_SEQ_CST) != other_cpus)
-		cpu_relax();
-
-	int ret = create_landing_pad_kernel_core(&target_copy);
-
-	__atomic_store_n(&ctx.release, sync_rel, __ATOMIC_SEQ_CST);
-	while (__atomic_load_n(&ctx.remaining, __ATOMIC_SEQ_CST) > 0)
-		cpu_relax();
-
-	cpu_hotplug_enable();
-	if (ret)
+	int res = create_landing_pad_kernel_core(&target_copy);
+	if (res)
 		return 0x0;
 
 	return target_copy;
