@@ -11,7 +11,6 @@
 #ifndef __H_ARM64_TINY_TRAMPOLINE
 #define __H_ARM64_TINY_TRAMPOLINE
 
-#include <linux/stop_machine.h>
 #include <linux/uaccess.h>
 #include <linux/version.h>
 #include <asm/insn.h>
@@ -53,6 +52,13 @@ static_assert(1 == 0, "LE only!");
  *
  * - nbd for now. will explore once code caves are small.
  *
+ *  tested to work on:
+ *	- 3.10 ~ mainline (as of 7.4~)
+ *
+ *  Changelog:
+ *	- something something, init (2611XX)
+ *	- blah blah, forgot to create logs (2612XX)
+ *	- hand-roll IPI+atomics for cave code scan (261212)
  */
 static void generate_trampoline(uint32_t buf[], uint64_t target)
 {
@@ -169,7 +175,7 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
 #endif
 
-	int res = arm64_insn_patch_text_multi(arr_addr, arr_insn, 4);
+	int res = arm64_insn_patch_text_nosync(arr_addr, arr_insn, 4);
 	if (res) {
 		pr_info("%s: err: %d\n", __func__, res);
 		return res;
@@ -242,11 +248,10 @@ nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 	if (ret)
 		return 0x0;
 
-	kick_all_cpus_sync();
 	return target_copy;
 }
 
-#define NOP_COUNT 64
+#define NOP_COUNT 32
 #define __tt_stringify2(x) #x
 #define __tt_stringify(x) __tt_stringify2(x)
 asm(

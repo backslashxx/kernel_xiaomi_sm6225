@@ -42,6 +42,9 @@ static_assert(1 == 0, "LE only!");
  *
  *  Changelog:
  *	- init, move shit here (261211)
+ *	- bring in text patching via vmap (wip) (261211)
+ *	- import llvm's __clear_cache, see external/ (261211)
+ *	- use hand-rolled IPI+atomics synchronization (261212)
  */
 static DEFINE_MUTEX(arm64_patch_mutex);
 
@@ -73,7 +76,42 @@ static int arm64_patch_text_nosync_vmap(void *addr_in, u32 insn)
 	return ret;
 }
 
-static int arm64_insn_patch_text_multi(void *addrs[], u32 insns[], int cnt)
+static int arm64_patch_text_nosync_vmap16(void *addr_in, uint128_t insn16)
+{
+	uintptr_t addr = (uintptr_t)addr_in;
+	uintptr_t base = addr & PAGE_MASK;
+	uintptr_t offset = addr & ~PAGE_MASK;
+
+	struct page *page;
+	if (is_module_address(base) && is_vmalloc_addr((void *)base))
+		page = vmalloc_to_page((void *)base);
+	else
+		page = phys_to_page(__pa(base));
+	if (!page)
+		return -EFAULT;
+
+	uintptr_t writable_addr = (uintptr_t)vmap(&page, 1, VM_MAP, PAGE_KERNEL);
+	if (!writable_addr)
+		return -ENOMEM;
+
+	void *target = (void *)(writable_addr + offset);
+
+	// write 16 bytes in one go
+	__atomic_exchange_n((uint128_t *)target, insn16, __ATOMIC_SEQ_CST);
+
+	uint128_t readback = 0;
+	int ret = copy_from_kernel_nofault(&readback, target, sizeof(readback));
+	if (!ret && readback != insn16)
+		ret = -EFAULT;
+
+	vunmap((void *)writable_addr);
+	smp_mb();
+
+	__clear_cache_range(addr_in, 16);
+	return ret;
+}
+
+static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 {
 	int res = 0;
 	for (int i = 0; i < cnt; i++) {
@@ -83,11 +121,11 @@ static int arm64_insn_patch_text_multi(void *addrs[], u32 insns[], int cnt)
 	return res;
 }
 
-/*
- * NOTE: hand-rolled atomics+IPI synchronization, not stop_machine
+/**
+ * NOTE: hand-rolled IPI+atomics synchronization, not stop_machine
  * good enough for what we need.
  *
- * - not recommended for hotpatching multi-insn, hot code paths
+ * - not recommended for hotpatching multi-insn on hot code paths
  */
 static void do_spin_wait_flush_fn(void *data)
 {
@@ -117,19 +155,28 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 
 	mutex_lock_guard(&arm64_patch_mutex);
 
-	/**
-	 * TODO: handle special case for 8 and 16 byte atomic writes (aligned)
-	 * - check if insn sequence is right next to each other
-	 * - abuse cpu atomics
-	 * - for 16 byte, we have LSE / LSE2 / ldxp + stxp (cmpxchng16b)
-	 * - then __clear_cache + kick_all_cpus_sync
-	 */
 	if (cnt == 1) {
 		int ret = arm64_patch_text_nosync_vmap(addrs[0], insns[0]);
 		kick_all_cpus_sync();
 		return ret;
 	}
 
+	// wip
+	if (cnt == 4) {
+		if ((uintptr_t)addrs[0] & 0xF) goto bail;
+		if ((uintptr_t)addrs[0] != (uintptr_t)addrs[1] - 4) goto bail;
+		if ((uintptr_t)addrs[0] != (uintptr_t)addrs[2] - 8) goto bail;
+		if ((uintptr_t)addrs[0] != (uintptr_t)addrs[3] - 12) goto bail;
+
+		pr_info("%s: insn is 16-byte aligned! proceed atomic 16-byte patch! \n", __func__);
+
+		uint128_t insn16;
+		memcpy(&insn16, insns, sizeof(insn16));
+		int ret = arm64_patch_text_nosync_vmap16(addrs[0], insn16);
+		kick_all_cpus_sync();
+		return ret;
+	}
+bail:
 	cpu_hotplug_disable();
 	volatile int other_cpus = num_online_cpus() - 1;
 	if (other_cpus <= 0)
@@ -138,7 +185,7 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	// single core?
 	if (!other_cpus) {
 		cpu_hotplug_enable();
-		return arm64_insn_patch_text_multi(addrs, insns, cnt);
+		return arm64_insn_patch_text_nosync(addrs, insns, cnt);
 	}
 
 	__atomic_store_n(&ctx.entered, 0, __ATOMIC_SEQ_CST);
@@ -146,19 +193,15 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	__atomic_store_n(&ctx.remaining, other_cpus, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&ctx.insn_p, addrs[0], __ATOMIC_SEQ_CST);
 
-	// spin-wait other cpus
+	// spin-wait other cpus then wait for other cpus
 	smp_call_function(do_spin_wait_flush_fn, &ctx, false);
-
-	// wait for other cpus
 	while (__atomic_load_n(&ctx.entered, __ATOMIC_SEQ_CST) != other_cpus)
 		cpu_relax();
 
-	int ret = arm64_insn_patch_text_multi(addrs, insns, cnt);
+	int ret = arm64_insn_patch_text_nosync(addrs, insns, cnt);
 
-	// we're done!
+	// we're done! wait for everyone else to finish
 	__atomic_store_n(&ctx.release, sync_rel, __ATOMIC_SEQ_CST);
-
-	// wait for everyone else to finish
 	while (__atomic_load_n(&ctx.remaining, __ATOMIC_SEQ_CST) > 0)
 		cpu_relax();
 
