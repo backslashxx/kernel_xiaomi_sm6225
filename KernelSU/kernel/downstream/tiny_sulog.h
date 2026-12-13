@@ -36,7 +36,6 @@ static void tiny_sulog_init_heap(void)
 }
 
 /**
- *
  *  boottime_s_get, get kernel uptime in seconds
  *
  * - handles sub 4.10 compat
@@ -45,7 +44,6 @@ static void tiny_sulog_init_heap(void)
  * - bs handling 64-bit division on 32-bit (do_div)
  * - remainder = do_div(dividend, divisor); dividend will hold the quotient 
  * - for 64-bit we can straight up just use divide
- *
  */
 static inline uint32_t boottime_s_get(void)
 {

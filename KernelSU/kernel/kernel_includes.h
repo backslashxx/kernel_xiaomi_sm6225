@@ -560,7 +560,7 @@ static __always_inline void scope_exit_run(struct scope_exit_ctx *ctx)
 #define memcmp		__builtin_memcmp
 #define memcpy		__builtin_memcpy
 #define memmove		__builtin_memmove
-#define memset		__builtin_memset
+//#define memset		__builtin_memset
 #define strcasecmp	__builtin_strcasecmp
 #define strcat		__builtin_strcat
 #define strchr		__builtin_strchr

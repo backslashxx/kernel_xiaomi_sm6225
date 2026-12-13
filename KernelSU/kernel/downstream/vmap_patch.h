@@ -40,7 +40,7 @@ nodiscard static int patch_ptr_slot_kick_cpu_safe(void **target_slot, void *new_
 	return -EFAULT;
 }
 
-nodiscard static int patch_ro_slot_vmap(uintptr_t slot_ptr, uintptr_t new_ptr)
+nodiscard static int vmap_patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
 {
 	if (!slot_ptr || !new_ptr)
 		return -EINVAL;
@@ -63,7 +63,7 @@ nodiscard static int patch_ro_slot_vmap(uintptr_t slot_ptr, uintptr_t new_ptr)
 	else
 		page = phys_to_page(__pa(base));
 	if (!page)
-		return -EFAULT;
+		return -ENXIO;
 
 	uintptr_t writable_addr = (uintptr_t)vmap(&page, 1, VM_MAP, PAGE_KERNEL);
 	if (!writable_addr)
@@ -87,7 +87,7 @@ nodiscard static int patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
 	if (!patch_ptr_slot_kick_cpu_safe((void **)slot_ptr, (void *)new_ptr))
 		return 0;
 
-	return patch_ro_slot_vmap(slot_ptr, new_ptr);
+	return vmap_patch_ro_slot(slot_ptr, new_ptr);
 }
 
 // WARNING!!! void * abuse ahead! (type-punning, pointer-hiding!)
@@ -110,7 +110,7 @@ static void replace_syscall(void *storage_ptr, unsigned long syscall_nr, void *h
 	}
 
 	// save address to storage for restoration
-	*(volatile void **)storage_ptr = (void *)sc_addr;
+	patch_ptr_slot_kick_cpu((void **)storage_ptr, (void *)sc_addr);
 
 	pr_info("%s: hooking syscall: #%d slot: 0x%lx addr: 0x%lx\n", __func__, syscall_nr, (uintptr_t)slot, (uintptr_t)sc_addr);
 
@@ -160,7 +160,7 @@ static void restore_syscall(void *storage_ptr, unsigned long syscall_nr, void *h
 		pr_info("patch_ro_slot: *(uintptr_t *)0x%lx = 0x%lx; ret: %d\n", slot, (uintptr_t)*(void **)storage_ptr, ret);
 
 	// reset storage variable
-	*(volatile void **)storage_ptr = nullptr;
+	patch_ptr_slot_kick_cpu((void **)storage_ptr, nullptr);
 	return;
 }
 

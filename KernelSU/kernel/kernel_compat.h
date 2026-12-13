@@ -87,6 +87,7 @@ static void kvfree_compat(const void *buf)
  * however, 'break;' becomes weird with it. 
  */
 // context: torvalds/linux 67c54d1d730a8b7a43f2560dcea9b7dc95fba1cd
+// related: https://thephd.dev/c2y-hitting-the-ground-running#n3370-1
 #if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0) && !defined(scoped_with_init_fs)
 #define scoped_with_init_fs()	scope_once()
 #endif

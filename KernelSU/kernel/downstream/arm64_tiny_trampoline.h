@@ -52,7 +52,7 @@ static_assert(1 == 0, "LE only!");
  *  Changelog:
  *	- something something, init (2611XX)
  *	- blah blah, forgot to create logs (2612XX)
- *	- hold text_mutex + code_cave scan inside smp_run_cpus_parked, minimizes critical window atleast (261213)
+ *	- run code_cave scan inside smp_run_cpus_parked, minimizes critical window atleast (261213)
  */
 static void generate_trampoline(uint32_t buf[], uint64_t target)
 {
@@ -141,7 +141,7 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 		return -ENOENT;
 	}
 
-	void *cave_end = smp_run_cpus_parked(hunt_entry_text_code_cave, nullptr, nullptr, nullptr);
+	void *cave_end = smp_run_master_exclusive(hunt_entry_text_code_cave, nullptr, nullptr, nullptr);
 	if (!cave_end) {
 		pr_info("%s: no sizeable code cave found!\n", __func__);
 		return -ENOSPC;
@@ -168,13 +168,11 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
 #endif
 
-	int res = arm64_insn_patch_text_nosync(arr_addr, arr_insn, 4);
+	int res = arm64_insn_patch_text(arr_addr, arr_insn, 4);
 	if (res) {
 		pr_info("%s: err: %d\n", __func__, res);
 		return res;
 	}
-	smp_call_function(flush_caches, (void *)trampoline_start, true);
-	kick_all_cpus_sync();
 
 	ptrdiff_t delta = (ptrdiff_t)trampoline_start - (ptrdiff_t)target;
 	pr_info("%s: trampoline: 0x%lx target: 0x%lx delta: %ld bytes\n", __func__, trampoline_start, target, __builtin_labs(delta));
@@ -185,7 +183,6 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 
 static DEFINE_MUTEX(trampoline_routine_mutex);
 
-// NOTE: holds text_mutex for the whole routine
 nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 {
 	uintptr_t target_copy = target;
@@ -193,8 +190,6 @@ nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 		return 0x0;
 
 	mutex_lock_guard(&trampoline_routine_mutex);
-	mutex_lock_guard(text_mutex_p);
-
 	int res = create_landing_pad_kernel_core(&target_copy);
 	if (res)
 		return 0x0;

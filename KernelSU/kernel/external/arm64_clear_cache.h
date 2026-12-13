@@ -18,9 +18,9 @@ static void __clear_cache(void *start, void *end)
 	uint64_t xend = (uint64_t)(uintptr_t)end;
 
 	// Get Cache Type Info.
-	static uint64_t ctr_el0 = 0;
-	if (ctr_el0 == 0)
-		__asm __volatile("mrs %0, ctr_el0" : "=r"(ctr_el0));
+	/* edit, skips caching */
+	uint64_t ctr_el0;
+	__asm __volatile("mrs %0, ctr_el0" : "=r"(ctr_el0));
 
 	// The DC and IC instructions must use 64-bit registers so we don't use
 	// uintptr_t in case this runs in an IPL32 environment.

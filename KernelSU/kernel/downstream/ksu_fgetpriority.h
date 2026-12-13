@@ -34,9 +34,10 @@ static __always_inline bool gp_test_package_bit(int uid)
 
 	int byte_idx = uid_offset / 8;
 	int bit_idx = uid_offset % 8;
+	uint8_t mask = 1UL << bit_idx;
 
 	// see if bit is set, go to index, & mask to teh array
-	return !!(gp_package_bitmap[byte_idx] & (1 << bit_idx));
+	return !!(gp_package_bitmap[byte_idx] & mask);
 }
 
 // for _uid in $(pm list packages -3 -U | awk {'print $2'} | sed 's|uid:||g'); do toolkit --fgetp $_uid 1 > /dev/null 2>&1; done
@@ -53,33 +54,32 @@ static void gp_set_package_bit(int uid, bool enable)
 
 	int byte_idx = uid_offset / 8;
 	int bit_idx  = uid_offset % 8;
-	if (enable) {
-		gp_package_bitmap[byte_idx] |= (1U << bit_idx);
-		pr_info("fgetpriority: %d is set!\n", uid);
-	} else {
-		gp_package_bitmap[byte_idx] &= ~(1U << bit_idx);
-		pr_info("fgetpriority: %d is cleared!\n", uid);
-	}
+	uint8_t mask = 1UL << bit_idx;
+	if (enable)
+		gp_package_bitmap[byte_idx] |= mask;
+	else
+		gp_package_bitmap[byte_idx] &= ~mask;
+	
+	pr_info("fgetpriority: %d is %s!\n", uid, (enable) ? "set" : "cleared" );
 }
 
 static void gp_zero_bitmap(void)
 {
 	assume_dereferenceable(gp_package_bitmap, gp_alloc_size);
-	memzero_explicit(gp_package_bitmap, gp_alloc_size);
+	memset(gp_package_bitmap, 0x0, gp_alloc_size);
 	pr_info("fgetpriority: %s: bitmap reset!\n", __func__);
 }
 
-static void gp_flip_bitmap(void)
+static void gp_fill_bitmap(void)
 {
 	assume_dereferenceable(gp_package_bitmap, gp_alloc_size);
-	for (int i = 0; i < gp_alloc_size; i++)
-		gp_package_bitmap[i] = ~0;
+	memset(gp_package_bitmap, 0xFF, gp_alloc_size);
 	pr_info("fgetpriority: %s: bitmap set!\n", __func__);
 }
 
 static int fgetpriority_control(int cmd, void __user *uptr)
 {
-	// 0/0 reset, 0/1 flip, 12345 1 set, 12345 0 unset
+	// 0/0 reset, 0/1 fill, 12345 1 set, 12345 0 unset
 	struct fgetpriority_payload { uint32_t uid; uint32_t flag; };
 	struct fgetpriority_payload input;
 	if (!!copy_from_user((void *)&input, uptr, sizeof(input)))
@@ -89,7 +89,7 @@ static int fgetpriority_control(int cmd, void __user *uptr)
 	 	if (!input.flag)
 			gp_zero_bitmap();
 		else
-			gp_flip_bitmap();
+			gp_fill_bitmap();
 	}
 
 	if (input.uid)
