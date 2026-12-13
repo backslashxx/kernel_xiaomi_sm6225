@@ -13,12 +13,6 @@
 
 #include <linux/version.h>
 #include <linux/uaccess.h>
-#include <asm/insn.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
-#include <asm/text-patching.h>
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
-#include <asm/patching.h>
-#endif
 
 #if !defined(__aarch64__)
 static_assert(1 == 0, "ARM64 only!");
@@ -39,7 +33,7 @@ static_assert(1 == 0, "LE only!");
  *  Changelog:
  *	- Fuck Changelogs. I forgot to create 'em. (2605XX)
  *	- wire up our own b/bl encoder/decoder, might as well use bitfields (261206)
- *	- moved insn stuff to a dedicated header (261211)
+ *	- move insn stuff to a dedicated header (261211)
  */
 
 /**

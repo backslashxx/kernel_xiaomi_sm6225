@@ -13,12 +13,6 @@
 
 #include <linux/version.h>
 #include <linux/uaccess.h>
-#include <asm/insn.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
-#include <asm/text-patching.h>
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
-#include <asm/patching.h>
-#endif
 
 #if !defined(__aarch64__)
 static_assert(1 == 0, "ARM64 only!");
@@ -66,7 +60,7 @@ static_assert(1 == 0, "LE only!");
  *	- hunt multiple loadsites (enskye/KyeSU/commit/1828e7190), (261102)
  *	- edge-case protection, ERANGE + scan_depth thingy, (26110?)
  *	- wire up adrp encoder/decoder (261206)
- *	- moved insn stuff to a dedicated header (261211)
+ *	- move insn stuff to a dedicated header (261211)
  */
 #define sct_slots 512
 static uintptr_t sys_call_table_mpage[sct_slots * 2] __aligned(4096);

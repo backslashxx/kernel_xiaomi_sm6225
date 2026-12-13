@@ -13,12 +13,6 @@
 
 #include <linux/uaccess.h>
 #include <linux/version.h>
-#include <asm/insn.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
-#include <asm/text-patching.h>
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
-#include <asm/patching.h>
-#endif
 
 #if !defined(__aarch64__)
 static_assert(1 == 0, "ARM64 only!");
@@ -58,7 +52,7 @@ static_assert(1 == 0, "LE only!");
  *  Changelog:
  *	- something something, init (2611XX)
  *	- blah blah, forgot to create logs (2612XX)
- *	- hold text_mutex + code_cave scan inside IPI+atomics, minimizes critical window atleast (261213)
+ *	- hold text_mutex + code_cave scan inside smp_run_cpus_parked, minimizes critical window atleast (261213)
  */
 static void generate_trampoline(uint32_t buf[], uint64_t target)
 {
@@ -174,12 +168,12 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
 #endif
 
-	int res = arm64_insn_patch_text_nosync_multi(arr_addr, arr_insn, 4);
+	int res = arm64_insn_patch_text_nosync(arr_addr, arr_insn, 4);
 	if (res) {
 		pr_info("%s: err: %d\n", __func__, res);
 		return res;
 	}
-	__clear_cache_range((void *)trampoline_start, 16);
+	smp_call_function(flush_caches, (void *)trampoline_start, true);
 	kick_all_cpus_sync();
 
 	ptrdiff_t delta = (ptrdiff_t)trampoline_start - (ptrdiff_t)target;

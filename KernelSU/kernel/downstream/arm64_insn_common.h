@@ -13,14 +13,9 @@
 
 #include <linux/mm.h>
 #include <linux/uaccess.h>
+#include <linux/smp.h>
 #include <linux/version.h>
 #include <linux/vmalloc.h>
-#include <asm/insn.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
-#include <asm/text-patching.h>
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
-#include <asm/patching.h>
-#endif
 
 #if !defined(__aarch64__)
 static_assert(1 == 0, "ARM64 only!");
@@ -31,10 +26,11 @@ static_assert(1 == 0, "LE only!");
 #endif
 
 /**
- *  arm64_insn_common - common helpers for aarch64 insn encdoig/decoding
+ *  arm64_insn_common - common infrastructure for aarch64 insn patching
  *
  *  currently has:
- *	- aarch64_insn_patch_text_nosync abstractions
+ *	- shitty insn patching synchronization
+ *	- aarch64_insn_patch_text-like abstractions
  * 	- b, bl and adrp encode/decode/resolve
  *
  *  tested to work on:
@@ -48,11 +44,13 @@ static_assert(1 == 0, "LE only!");
  *	- add dedicated 4-insn-aligned method (261212), removed (261213)
  *	- revert IPI+atomics, vmapping inside deadlocks with vmap_area_lock (261213)
  *	- hold text_mutex + vmap before IPI+atomics for multi-insn patching (261213)
+ *
+ * NOTE: brittle code.
  */
 extern struct mutex text_mutex;
 static struct mutex *text_mutex_p = &text_mutex;
 
-static int arm64_patch_text_nosync_vmap(void *addr_in, u32 insn)
+static int vmap_patch_u32_nosync(void *addr_in, u32 insn)
 {
 	uintptr_t addr = (uintptr_t)addr_in;
 	uintptr_t base = addr & PAGE_MASK;
@@ -80,7 +78,7 @@ static int arm64_patch_text_nosync_vmap(void *addr_in, u32 insn)
 	return ret;
 }
 
-static int arm64_patch_rwpage_get(void *addr_in, uintptr_t *writable_p)
+static int vmap_patch_rwpage_get(void *addr_in, uintptr_t *writable_p)
 {
 	uintptr_t addr = (uintptr_t)addr_in;
 	uintptr_t base = addr & PAGE_MASK;
@@ -102,7 +100,7 @@ static int arm64_patch_rwpage_get(void *addr_in, uintptr_t *writable_p)
 	return 0;
 }
 
-static void arm64_patch_rwpage_put(const void *writable_p)
+static void vmap_patch_rwpage_put(const void *writable_p)
 {
 	vunmap(writable_p);
 	smp_mb();
@@ -140,7 +138,9 @@ static void *write_insn_in_same_page(void *data)
 	if (ret)
 		return ERR_PTR(-EFAULT);
 
-	__clear_cache_range(addrs[0], cnt * 4);
+	for (int i = 0; i < cnt; i++)
+		__clear_cache_range(addrs[i], 4);
+
 	return nullptr;
 }
 
@@ -153,7 +153,7 @@ static void flush_caches(void *p)
  * NOTE: caller must hold text_mutex and handle syncing
  * used by kernel landing pad generator, assumes codesection is cold.
  */
-static int arm64_insn_patch_text_nosync_multi(void *addrs[], u32 insns[], int cnt)
+static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 {
 	lockdep_assert_held(text_mutex_p);
 	if (!mutex_is_locked(text_mutex_p)) {
@@ -163,35 +163,59 @@ static int arm64_insn_patch_text_nosync_multi(void *addrs[], u32 insns[], int cn
 
 	int res = 0;
 	for (int i = 0; i < cnt; i++) {
-		res = arm64_patch_text_nosync_vmap(addrs[i], insns[i]);
+		res = vmap_patch_u32_nosync(addrs[i], insns[i]);
 		if (res) break;
 	}
 	return res;
 }
 
+/**
+ * smp_run_cpus_parked - run master_fn on master CPU then run slave_fn on slave CPUs
+ *                       after an atomic synchronization barrier
+ *
+ * @master_fn:	void *(*)(void *), executed on master
+ * @master_arg:	(void *) argument to master_fn.
+ * @slave_fn:	void (*)(void *), optional, executed on slave after master releases barrier
+ * @slave_arg:	(void *) argument to slave_fn.
+ *
+ * Disables CPU hotplug to keep the number of CPUs stable, IPI calls a callback to other
+ * online CPUs, and waits for entry confirmation before executing @master_fn.
+ *
+ * Slave CPUs spin waits at the barrier until master finishes master_fn. at release, it can
+ * optionally execute @slave_fn before ret. Whole function waits for all slave CPUs to finish
+ * before ret.
+ *
+ * Returns: void *value returned by @master_fn.
+ *
+ * NOTES:
+ * 	- If only one CPU is online, @master_fn is executed directly without dispatching callbacks.
+ *	- preemptible and irqs are still enabled on master. caller's responsibility.
+ *	- stop_machine-esque synchronization from primitives, but not a replacement.
+ *	- 'we have stop_machine at home' kind of thing
+ */
+// TODO: maybe move to a dedicated header
 static void smp_spin_wait(void *data)
 {
 	constexpr int sync_acq = 0;
 	constexpr int sync_rel = 1;
-	struct stop_counter_ctx { void (*fn2)(void *); void *data2; int entered; int release; int remaining; };
+	struct stop_counter_ctx { void (*slave_fn)(void *); void *slave_arg; int entered; int release; int remaining; };
 	struct stop_counter_ctx *ctx = data;
 
 	__atomic_fetch_add(&ctx->entered, 1, __ATOMIC_SEQ_CST);
 	while (__atomic_load_n(&ctx->release, __ATOMIC_SEQ_CST) == sync_acq)
 		cpu_relax();
 
-	if (ctx->fn2)
-		ctx->fn2(ctx->data2);
+	if (ctx->slave_fn)
+		ctx->slave_fn(ctx->slave_arg);
 
 	__atomic_fetch_sub(&ctx->remaining, 1, __ATOMIC_SEQ_CST);
 }
 
-// keeping this code for future use, its a neat pseudo stop_machine.
-static void *smp_run_cpus_parked(void *(*fn1)(void *), void *data1, void (*fn2)(void *), void *data2)
+static void *smp_run_cpus_parked(void *(*master_fn)(void *), void *master_arg, void (*slave_fn)(void *), void *slave_arg)
 {
 	constexpr int sync_acq = 0;
 	constexpr int sync_rel = 1;
-	struct stop_counter_ctx { void (*fn2)(void *); void *data2; int entered; int release; int remaining; };
+	struct stop_counter_ctx { void (*slave_fn)(void *); void *slave_arg; int entered; int release; int remaining; };
 	struct stop_counter_ctx ctx;
 
 	void *result = nullptr;
@@ -203,12 +227,12 @@ static void *smp_run_cpus_parked(void *(*fn1)(void *), void *data1, void (*fn2)(
 
 	// single core?
 	if (!other_cpus) {
-		result = fn1(data1);
+		result = master_fn(master_arg);
 		goto done;
 	}
 
-	ctx.fn2 = fn2;
-	ctx.data2 = data2;
+	ctx.slave_fn = slave_fn;
+	ctx.slave_arg = slave_arg;
 
 	__atomic_store_n(&ctx.entered, 0, __ATOMIC_SEQ_CST);
 	__atomic_store_n(&ctx.release, sync_acq, __ATOMIC_SEQ_CST);
@@ -218,7 +242,7 @@ static void *smp_run_cpus_parked(void *(*fn1)(void *), void *data1, void (*fn2)(
 	while (__atomic_load_n(&ctx.entered, __ATOMIC_SEQ_CST) != other_cpus)
 		cpu_relax();
 
-	result = fn1(data1);
+	result = master_fn(master_arg);
 
 	__atomic_store_n(&ctx.release, sync_rel, __ATOMIC_SEQ_CST);
 	while (__atomic_load_n(&ctx.remaining, __ATOMIC_SEQ_CST) > 0)
@@ -231,17 +255,14 @@ done:
 
 static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 {
-	constexpr int sync_acq = 0;
-	constexpr int sync_rel = 1;
-	struct stop_counter_ctx { void *insn_p; int entered; int release; int remaining; };
-	struct stop_counter_ctx ctx;
 	if (cnt <= 0)
 		return -EINVAL;
 
 	int ret;
 	mutex_lock_guard(text_mutex_p);
 	if (cnt == 1) {
-		ret = arm64_patch_text_nosync_vmap(addrs[0], insns[0]);
+		ret = vmap_patch_u32_nosync(addrs[0], insns[0]);
+		smp_call_function(flush_caches, addrs[0], true);
 		kick_all_cpus_sync();
 		return ret;
 	}
@@ -257,11 +278,11 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	}
 
 	uintptr_t writable_page;
-	ret = arm64_patch_rwpage_get(addrs[0], &writable_page);
+	ret = vmap_patch_rwpage_get(addrs[0], &writable_page);
 	if (ret)
 		return ret;
 
-	scope_exit(arm64_patch_rwpage_put, (void *)writable_page);
+	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
 	struct insn_write {
 		uintptr_t writable_p;
 		void **addrs;
