@@ -123,6 +123,9 @@ check_ptr:
 	return true;
 }
 
+#ifndef get_user_inline
+#define get_user_inline get_user
+#endif
 static __always_inline bool is_user_filename_su(const char __user **filename_user)
 {
 	uintptr_t buf;
@@ -151,32 +154,32 @@ static __always_inline bool is_user_filename_su(const char __user **filename_use
 	 */
 
 #ifdef CONFIG_64BIT
-	if (get_user(buf, &fn_p[1]))
+	if (get_user_inline(buf, &fn_p[1]))
 		return false;
 
 	if (likely((buf & 0x00FFFFFFFFFFFFFFUL) != (su_p[1] & 0x00FFFFFFFFFFFFFFUL)))
 		return false;
 #else
-	if (get_user(buf, &fn_p[3]))
+	if (get_user_inline(buf, &fn_p[3]))
 		return false;
 
 	if (likely((buf & 0x00FFFFFFUL) != (su_p[3] & 0x00FFFFFFUL)))
 		return false;
 
-	if (unlikely(get_user(buf, &fn_p[2])))
+	if (unlikely(get_user_inline(buf, &fn_p[2])))
 		return false;
 
 	if (buf != su_p[2])
 		return false;
 
-	if (unlikely(get_user(buf, &fn_p[1])))
+	if (unlikely(get_user_inline(buf, &fn_p[1])))
 		return false;
 
 	if (unlikely(buf != su_p[1]))
 		return false;
 #endif
 	// last word
-	if (unlikely(get_user(buf, &fn_p[0])))
+	if (unlikely(get_user_inline(buf, &fn_p[0])))
 		return false;
 
 	if (unlikely(buf != su_p[0]))

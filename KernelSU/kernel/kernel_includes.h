@@ -499,10 +499,17 @@ static __always_inline void scope_exit_run(struct scope_exit_ctx *ctx)
 	if (ctx->cb)
 		ctx->cb(ctx->arg);
 }
-#define __scope_exit(__cb, __arg, __name)	struct scope_exit_ctx __name __cleanup(scope_exit_run) = { .cb = (__cb), .arg = (__arg), }
-#define scope_exit_va(fn, arg, name, ...)	__scope_exit(fn, arg, name)
+#define scope_exit_impl(__cb, __arg, __name)	struct scope_exit_ctx __name __cleanup(scope_exit_run) = { .cb = (__cb), .arg = (__arg), }
+#define scope_exit_va(fn, arg, name, ...)	scope_exit_impl(fn, arg, name)
 #define scope_exit(fn, arg, ...)		scope_exit_va(fn, arg, ##__VA_ARGS__, __rnd_dummy_var)
 #define scope_exit_cancel(name)			((name).cb = nullptr)
+
+/**
+ * scope_once
+ * - literally just for scoping
+ */
+#define scope_once_impl(var)	for (int var = 1; !!var; var = 0)
+#define scope_once()		scope_once_impl(__rnd_dummy_var)
 
 /**
  * memcmp_inline / memcpy_inline / memset_inline

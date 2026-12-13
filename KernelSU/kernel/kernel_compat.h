@@ -82,9 +82,13 @@ static void kvfree_compat(const void *buf)
 #define kvcalloc(n, size, flags)	({ kvmalloc_array(n, size, flags | __GFP_ZERO); })
 #endif
 
-// torvalds/linux 67c54d1d730a8b7a43f2560dcea9b7dc95fba1cd
+/**
+ * this was 'if (1)', like zfs does.
+ * however, 'break;' becomes weird with it. 
+ */
+// context: torvalds/linux 67c54d1d730a8b7a43f2560dcea9b7dc95fba1cd
 #if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0) && !defined(scoped_with_init_fs)
-#define scoped_with_init_fs()	if (1)
+#define scoped_with_init_fs()	scope_once()
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) // probe_kernel_read
