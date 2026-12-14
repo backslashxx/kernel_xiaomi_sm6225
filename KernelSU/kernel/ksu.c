@@ -80,6 +80,7 @@
 
 // syscall table defs and patcher
 #include "downstream/syscall_table_common.h"
+#include "downstream/pause_machine.h"
 #include "downstream/vmap_patch.h"
 
 #ifdef CONFIG_KALLSYMS

@@ -67,7 +67,7 @@ static void generate_trampoline(uint32_t buf[], uint64_t target)
 }
 
 // looks for code cave inside __entry_text_start[], __entry_text_end[];
-nodiscard static void *hunt_entry_text_code_cave(void *__unused)
+nodiscard static int hunt_entry_text_code_cave(void *cave_end)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)
 	extern char __entry_text_start[], __entry_text_end[];
@@ -77,12 +77,12 @@ nodiscard static void *hunt_entry_text_code_cave(void *__unused)
 	uintptr_t entry_text_start_p = (uintptr_t)kallsyms_lookup_name("compat_sys_sigreturn_wrapper");
 	uintptr_t entry_text_end_p = (uintptr_t)kallsyms_lookup_name("compat_sys_call_table");
 	if (!entry_text_start_p || !entry_text_end_p)
-		return nullptr;
+		return -ENOENT;
 #else
 	uintptr_t entry_text_start_p = (uintptr_t)kallsyms_lookup_name("__entry_text_start");
 	uintptr_t entry_text_end_p = (uintptr_t)kallsyms_lookup_name("__entry_text_end");
 	if (!entry_text_start_p || !entry_text_end_p)
-		return nullptr;
+		return -ENOENT;
 #endif
 
 	uintptr_t start = entry_text_start_p;
@@ -124,10 +124,11 @@ bail:;
 	char cbuf[KSYM_SYMBOL_LEN];
 	sprint_symbol(cbuf, best_addr_end);
 	pr_info("%s: highest: %u end_addr: 0x%lx owned by: %s\n", __func__, highest, best_addr_end, cbuf);
-	if (highest > 16)
-		return (void *)best_addr_end;
+	if (highest < 16)
+		return -ENOSPC;
 
-	return nullptr;
+	*(uintptr_t *)cave_end = best_addr_end;
+	return 0;
 }
 
 static int create_landing_pad_kernel_core(uintptr_t *input)
@@ -141,14 +142,15 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 		return -ENOENT;
 	}
 
-	void *cave_end = smp_run_master_exclusive(hunt_entry_text_code_cave, nullptr, nullptr, nullptr);
-	if (!cave_end) {
-		pr_info("%s: no sizeable code cave found!\n", __func__);
-		return -ENOSPC;
+	uintptr_t cave_end;
+	int ret = pause_machine(hunt_entry_text_code_cave, (void *)&cave_end);
+	if (!ret) {
+		pr_info("%s: no sizeable code cave found! ret: %d\n", __func__, ret);
+		return ret;
 	}
 
 	// we get the address of last nop
-	uintptr_t last_nop_addr  = (uintptr_t)cave_end;
+	uintptr_t last_nop_addr = cave_end;
 	uintptr_t trampoline_start = last_nop_addr - 3 * sizeof(uint32_t);
 
 	uint32_t arr_insn[4];
@@ -160,23 +162,15 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 	};
 
 	generate_trampoline(arr_insn, target);
-
-#ifdef CONFIG_KSU_DEBUG
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[0], (uintptr_t)arr_addr[0]);
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[1], (uintptr_t)arr_addr[1]);
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[2], (uintptr_t)arr_addr[2]);
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
-#endif
-
-	int res = arm64_insn_patch_text(arr_addr, arr_insn, 4);
-	if (res) {
-		pr_info("%s: err: %d\n", __func__, res);
-		return res;
+	ret = arm64_insn_patch_text(arr_addr, arr_insn, 4);
+	if (ret) {
+		pr_info("%s: err: %d\n", __func__, ret);
+		return ret;
 	}
 
 	ptrdiff_t delta = (ptrdiff_t)trampoline_start - (ptrdiff_t)target;
 	pr_info("%s: trampoline: 0x%lx target: 0x%lx delta: %ld bytes\n", __func__, trampoline_start, target, __builtin_labs(delta));
-	pr_info("%s: trampoline written to: 0x%lx ret: %d\n", __func__, trampoline_start, res);
+	pr_info("%s: trampoline written to: 0x%lx\n", __func__, trampoline_start);
 	*target_p = trampoline_start;
 	return 0;
 }
@@ -246,14 +240,6 @@ nodiscard static uintptr_t create_landing_pad_local(uintptr_t target)
 	};
 
 	generate_trampoline(arr_insn, target);
-
-#ifdef CONFIG_KSU_DEBUG
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[0], (uintptr_t)arr_addr[0]);
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[1], (uintptr_t)arr_addr[1]);
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[2], (uintptr_t)arr_addr[2]);
-	pr_info("%s: .inst 0x%08x to 0x%lx\n", __func__, arr_insn[3], (uintptr_t)arr_addr[3]);
-#endif
-
 	int res = arm64_insn_patch_text(arr_addr, arr_insn, 4);
 	if (res) {
 		pr_info("%s: err: %d\n", __func__, res);

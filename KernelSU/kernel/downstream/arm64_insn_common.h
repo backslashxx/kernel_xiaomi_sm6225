@@ -46,6 +46,7 @@ static_assert(1 == 0, "LE only!");
  *	- hold text_mutex + vmap before IPI+atomics for multi-insn patching (261213)
  *	- loosen atomic sematnics for smp_run_master_exclusive+smp_hold_slave (261214)
  *	- remove single-insn fast path (261214)
+ *	- move out synchronization stuff  (261214)
  *
  * NOTE: brittle code.
  */
@@ -103,7 +104,7 @@ static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 	return ret;
 }
 
-static void *write_insns_in_same_page(void *data)
+static int write_insns_in_same_page(void *data)
 {
 	struct insn_write {
 		uintptr_t writable_p;
@@ -133,12 +134,12 @@ static void *write_insns_in_same_page(void *data)
 	local_irq_enable();
 	preempt_enable();
 	if (ret)
-		return ERR_PTR(-EFAULT);
+		return -EFAULT;
 
 	for (int i = 0; i < cnt; i++)
 		__clear_cache_range(addrs[i], 4);
 
-	return nullptr;
+	return 0;
 }
 
 static void flush_caches(void *p)
@@ -161,90 +162,6 @@ static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 		if (res) break;
 	}
 	return res;
-}
-
-/**
- * smp_run_master_exclusive - run master_fn on master CPU then run slave_fn on slave CPUs
- *                       after an atomic synchronization barrier
- *
- * @master_fn:	void *(*)(void *), executed on master
- * @master_arg:	(void *) argument to master_fn.
- * @slave_fn:	void (*)(void *), optional, executed on slave after master releases barrier
- * @slave_arg:	(void *) argument to slave_fn.
- *
- * Disables CPU hotplug to keep the number of CPUs stable, IPI calls a callback to other
- * online CPUs, and waits for entry confirmation before executing @master_fn.
- *
- * Slave CPUs spin waits at the barrier until master finishes master_fn. at release, it can
- * optionally execute @slave_fn before ret. Whole function waits for all slave CPUs to finish
- * before ret.
- *
- * Returns: void *value returned by @master_fn.
- *
- * NOTES:
- * 	- If only one CPU is online, @master_fn is executed directly without dispatching callbacks.
- *	- preemptible and irqs are still enabled on master. caller's responsibility.
- *	- stop_machine-esque synchronization from primitives, but not a replacement.
- *	- 'we have stop_machine at home' kind of thing
- */
-// TODO: maybe move to a dedicated header
-static void smp_hold_slave(void *data)
-{
-	constexpr int sync_spin = 0;
-	constexpr int sync_free = 1;
-	struct stop_counter_ctx { void (*slave_fn)(void *); void *slave_arg; int entered; int release; int remaining; };
-	struct stop_counter_ctx *ctx = data;
-
-	__atomic_fetch_add(&ctx->entered, 1, __ATOMIC_RELEASE);
-	while (__atomic_load_n(&ctx->release, __ATOMIC_ACQUIRE) == sync_spin)
-		cpu_relax();
-
-	if (ctx->slave_fn)
-		ctx->slave_fn(ctx->slave_arg);
-
-	__atomic_fetch_sub(&ctx->remaining, 1, __ATOMIC_RELEASE);
-}
-
-static void *smp_run_master_exclusive(void *(*master_fn)(void *), void *master_arg, void (*slave_fn)(void *), void *slave_arg)
-{
-	constexpr int sync_spin = 0;
-	constexpr int sync_free = 1;
-	struct stop_counter_ctx { void (*slave_fn)(void *); void *slave_arg; int entered; int release; int remaining; };
-	struct stop_counter_ctx ctx;
-
-	void *result = nullptr;
-
-	cpu_hotplug_disable();
-	volatile int other_cpus = num_online_cpus() - 1;
-	if (other_cpus <= 0)
-		other_cpus = 0;
-
-	// single core?
-	if (!other_cpus) {
-		result = master_fn(master_arg);
-		goto done;
-	}
-
-	ctx.slave_fn = slave_fn;
-	ctx.slave_arg = slave_arg;
-
-	__atomic_store_n(&ctx.entered, 0, __ATOMIC_RELAXED);
-	__atomic_store_n(&ctx.release, sync_spin, __ATOMIC_RELAXED);
-	__atomic_store_n(&ctx.remaining, other_cpus, __ATOMIC_RELAXED);
-
-	smp_call_function(smp_hold_slave, (void *)&ctx, false);
-	while (__atomic_load_n(&ctx.entered, __ATOMIC_ACQUIRE) != other_cpus)
-		cpu_relax();
-
-	result = master_fn(master_arg);
-
-	__atomic_store_n(&ctx.release, sync_free, __ATOMIC_RELEASE);
-	while (__atomic_load_n(&ctx.remaining, __ATOMIC_ACQUIRE) > 0)
-		cpu_relax();
-
-done:
-	cpu_hotplug_enable();
-	return result;
 }
 
 static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
@@ -285,11 +202,7 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 		.cnt = cnt
 	};
 
-	void *result = smp_run_master_exclusive(write_insns_in_same_page, &args, flush_caches, (void *)page);
-	if (IS_ERR(result))
-		return PTR_ERR(result);
-
-	return 0;
+	return pause_machine(write_insns_in_same_page, &args, flush_caches, (void *)page);
 }
 
 // https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/B--Branch-

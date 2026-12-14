@@ -29,15 +29,24 @@ static void reset_avc_cache(u32 seqno)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 
 #if defined(KSU_COMPAT_USE_SELINUX_STATE)
-static struct policydb *get_policydb(void) { return &selinux_state.ss->policydb; }
-static rwlock_t *get_policy_rwlock(void) { return &selinux_state.ss->policy_rwlock; }
+static struct policydb *get_policydb(void)
+{
+	return &selinux_state.ss->policydb;
+}
+static rwlock_t *get_policy_rwlock(void)
+{
+	return &selinux_state.ss->policy_rwlock;
+}
 static u32 get_latest_granting_inc(void)
 {
 	selinux_state.ss->latest_granting++;
 	return selinux_state.ss->latest_granting;
 }
 #else /* ! KSU_COMPAT_USE_SELINUX_STATE */
-static struct policydb *get_policydb(void) { return &policydb; }
+static struct policydb *get_policydb(void)
+{
+	return &policydb;
+}
 static rwlock_t *get_policy_rwlock(void)
 {
 	extern rwlock_t policy_rwlock __weak;
@@ -231,8 +240,8 @@ out_unlock:
 	goto out_flush;
 
 do_stop_machine:
-	pr_info("%s: type: stop_machine()\n", __func__);
-	stop_machine(apply_kernelsu_rules_fn, (void *)db, nullptr);
+	pr_info("%s: type: pause_machine()\n", __func__);
+	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
 out_flush:
 	smp_mb();
@@ -724,7 +733,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	goto out_done;
 
 do_stop_machine:
-	ret = stop_machine(handle_sepolicy_fn, (void *)&ctx, nullptr);
+	ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
 
 out_done:
 	if (ret)
