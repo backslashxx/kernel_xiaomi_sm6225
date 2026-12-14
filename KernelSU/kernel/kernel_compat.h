@@ -293,6 +293,7 @@ __weak int path_mount(const char *dev_name, struct path *path, const char *type_
 }
 #endif
 
+// torvalds/linux 16e53dbf10a2d7e228709a7286310e629ede5e45
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0) && !defined(cpu_hotplug_disable)
 static void cpu_hotplug_disable_compat(void)
 {

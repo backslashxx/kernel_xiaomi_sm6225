@@ -33,10 +33,6 @@ static struct policydb *get_policydb(void)
 {
 	return &selinux_state.ss->policydb;
 }
-static rwlock_t *get_policy_rwlock(void)
-{
-	return &selinux_state.ss->policy_rwlock;
-}
 static u32 get_latest_granting_inc(void)
 {
 	selinux_state.ss->latest_granting++;
@@ -46,11 +42,6 @@ static u32 get_latest_granting_inc(void)
 static struct policydb *get_policydb(void)
 {
 	return &policydb;
-}
-static rwlock_t *get_policy_rwlock(void)
-{
-	extern rwlock_t policy_rwlock __weak;
-	return &policy_rwlock;
 }
 static u32 get_latest_granting_inc(void)
 {
@@ -64,19 +55,6 @@ static u32 get_latest_granting_inc(void)
 
 // override if kallsyms_all
 #if !defined(KSU_COMPAT_USE_SELINUX_STATE) && defined(CONFIG_KALLSYMS_ALL)
-static noinline rwlock_t *ksym_get_policy_rwlock(void)
-{
-	static bool initialized = false;
-	static rwlock_t *lock = nullptr;
-	if (!initialized) {
-		lock = (rwlock_t *)kallsyms_lookup_name("policy_rwlock");
-		initialized = true;
-	}
-
-	return lock;
-}
-#define get_policy_rwlock ksym_get_policy_rwlock
-
 static noinline u32 ksym_get_latest_granting_inc(void)
 {
 	static bool initialized = false;
@@ -216,34 +194,8 @@ out_unlock:
 #else
 
 	db = get_policydb();
-
-	rwlock_t *lock = get_policy_rwlock();
-	if (!lock)
-		goto do_stop_machine;
-
-	/*
-	 * HACK: write_lock() is held with preempt enabled. DO NOT let the
-	 * task be migrated to any other CPU than the current CPU. And since
-	 * set_cpus_allowed_ptr() can sleep, use raw_smp_processor_id() to get
-	 * current CPU and bypass preemption checks.
-	 */
-	pr_info("%s: type: policy_rwlock \n", __func__);
-	set_cpus_allowed_ptr(current, cpumask_of(raw_smp_processor_id()));
-	write_lock(lock);
-	preempt_enable();
-
-	apply_kernelsu_rules_fn((void *)db);
-
-	preempt_disable();
-	write_unlock(lock);
-	set_cpus_allowed_ptr(current, cpu_online_mask);
-	goto out_flush;
-
-do_stop_machine:
-	pr_info("%s: type: pause_machine()\n", __func__);
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
-out_flush:
 	smp_mb();
 	reset_avc_cache(get_latest_granting_inc());
 #endif
@@ -673,7 +625,6 @@ static int handle_sepolicy_fn(void *data)
 		if (ret < 0)
 			pr_err("sepol: cmd #%u failed, cmd=%u subcmd=%u.\n", cmd_index, header.cmd, header.subcmd);
 		else {
-			pr_info("sepol: cmd #%u success, cmd=%u subcmd=%u.\n", cmd_index, header.cmd, header.subcmd);
 			success_cmd_count++;
 			ksu_add_shit_to_list(header.cmd, args);
 		}
@@ -716,26 +667,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	ctx.ctx_payload = (void *)payload;
 	ctx.ctx_data_len = (u64)data_len;
 
-	// HACK: lock is held with preempt enabled!
-	rwlock_t *lock = get_policy_rwlock();
-	if (!lock)
-		goto do_stop_machine;
-
-	set_cpus_allowed_ptr(current, cpumask_of(raw_smp_processor_id()));
-	write_lock(lock);
-	preempt_enable();
-
-	ret = handle_sepolicy_fn((void *)&ctx);
-
-	preempt_disable();
-	write_unlock(lock);
-	set_cpus_allowed_ptr(current, cpu_online_mask);
-	goto out_done;
-
-do_stop_machine:
 	ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
-
-out_done:
 	if (ret)
 		goto out_free;
 
@@ -745,7 +677,6 @@ out_done:
 
 out_free:
 	kvfree(payload);
-
 	return ret;
 }
 #endif
