@@ -32,28 +32,18 @@ nodiscard static int patch_ptr_slot_kick_cpu_safe(void **target_slot, void *new_
 {
 	assume_dereferenceable((void *)target_slot, sizeof(uintptr_t));
 	int ret = copy_to_kernel_nofault((void *)target_slot, &new_ptr, sizeof(uintptr_t));
-	if (!ret && *(volatile uintptr_t *)target_slot == (uintptr_t)new_ptr) {
+	if (!ret && *(volatile uintptr_t *)target_slot == (uintptr_t)new_ptr)
 		kick_all_cpus_sync();
-		return ret;
-	}
 
-	return -EFAULT;
+	return ret;
 }
 
-nodiscard static int vmap_patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
+nodiscard static int vmap_patch_rwpage_get(void *target, uintptr_t *writable_p)
 {
-	if (!slot_ptr || !new_ptr)
+	if (!target)
 		return -EINVAL;
 
-	/**
-	 * basically the trick is
-	 * addr, say 0xffff1234, this is READ-ONLY
-	 * align it, 0xffff0000
-	 * ptrdiff 0xffff1234 - 0xffff0000, 0x00001234
-	 * vmap 0xffff0000, say we get 0xcccc0000 , now WRITABLE
-	 * write on 0xcccc0000 + 0x00001234
-	 */
-	uintptr_t addr = slot_ptr;
+	uintptr_t addr = (uintptr_t)target;
 	uintptr_t base = addr & PAGE_MASK;
 	uintptr_t offset = addr & ~PAGE_MASK;
 
@@ -69,14 +59,38 @@ nodiscard static int vmap_patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
 	if (!writable_addr)
 		return -ENOMEM;
 
-	void **target_slot = (void **)(writable_addr + offset);
+	*writable_p = writable_addr;
+	return 0;
+}
 
-	int ret = patch_ptr_slot_kick_cpu_safe(target_slot, (void *)new_ptr);
-
-	vunmap((void *)writable_addr);
+static void vmap_patch_rwpage_put(const void *writable_p)
+{
+	vunmap(writable_p);
 	smp_mb();
+}
 
-	return ret;
+/**
+ * basically the trick is
+ * addr, say 0xfffff123, this is READ-ONLY
+ * align it, 0xfffff000
+ * ptrdiff 0xfffff123 - 0xfffff000, 0x00000123
+ * vmap 0xfffff000, say we get 0xccccc000 , now WRITABLE
+ * write on 0xccccc0000 + 0x00000123
+ */
+nodiscard static int vmap_patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
+{
+	uintptr_t writable_page;
+	int ret = vmap_patch_rwpage_get((void *)slot_ptr, &writable_page);
+	if (ret)
+		return ret;
+
+	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
+
+	uintptr_t addr = slot_ptr;
+	uintptr_t offset = addr & ~PAGE_MASK;
+	void **target_slot = (void **)(writable_page + offset);
+
+	return patch_ptr_slot_kick_cpu_safe(target_slot, (void *)new_ptr);
 }
 
 nodiscard static int patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
@@ -94,7 +108,7 @@ nodiscard static int patch_ro_slot(uintptr_t slot_ptr, uintptr_t new_ptr)
 // for 4.19+ storage_ptr is actually syscall_fn_t *, which is just long * so we can consider this void **
 // for 4.19- storage_ptr is actually void **
 // target_table is void *target_table[];
-static void replace_syscall(void *storage_ptr, unsigned long syscall_nr, void *hook_fnptr, void *target_table)
+static void replace_syscall(void *storage_ptr, unsigned int syscall_nr, void *hook_fnptr, void *target_table)
 {
 	uintptr_t *table = (uintptr_t *)target_table;
 	uintptr_t *slot = &table[syscall_nr];
@@ -121,7 +135,7 @@ static void replace_syscall(void *storage_ptr, unsigned long syscall_nr, void *h
 	return;
 }
 
-static void restore_syscall(void *storage_ptr, unsigned long syscall_nr, void *hook_fnptr, void *target_table)
+static void restore_syscall(void *storage_ptr, unsigned int syscall_nr, void *hook_fnptr, void *target_table)
 {
 	uintptr_t *table = (uintptr_t *)target_table;
 	uintptr_t *slot = &table[syscall_nr];

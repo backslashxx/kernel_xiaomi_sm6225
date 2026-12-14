@@ -293,6 +293,41 @@ __weak int path_mount(const char *dev_name, struct path *path, const char *type_
 }
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0) && !defined(cpu_hotplug_disable)
+static void cpu_hotplug_disable_compat(void)
+{
+	extern void cpu_hotplug_disable_before_freeze(void) __weak;
+	if (!!cpu_hotplug_disable_before_freeze) {
+		cpu_hotplug_disable_before_freeze();
+		return;
+	}
+
+	extern void cpu_hotplug_disable(void) __weak;
+	if (!!cpu_hotplug_disable) {
+		cpu_hotplug_disable();
+		return;
+	}
+}
+#define cpu_hotplug_disable()	cpu_hotplug_disable_compat()
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0) && !defined(cpu_hotplug_enable)
+static void cpu_hotplug_enable_compat(void)
+{
+	extern void cpu_hotplug_enable(void) __weak;
+	if (!!cpu_hotplug_enable) {
+		cpu_hotplug_enable();
+		return;
+	}
+	extern void cpu_hotplug_enable_after_thaw(void) __weak;
+	if (!!cpu_hotplug_enable_after_thaw) {
+		cpu_hotplug_enable_after_thaw();
+		return;
+	}
+}
+#define cpu_hotplug_enable()	cpu_hotplug_enable_compat()
+#endif
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0) && defined(CONFIG_JUMP_LABEL)
 #define KSU_CAN_USE_JUMP_LABEL
 // https://elixir.bootlin.com/linux/v3.10.108/source/include/linux/jump_label.h#L211

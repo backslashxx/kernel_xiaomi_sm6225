@@ -44,6 +44,7 @@
 #include <linux/capability.h>
 #include <linux/compat.h>
 #include <linux/compiler.h>
+#include <linux/cpu.h>
 #include <linux/cpumask.h>
 #include <linux/cred.h>
 #include <linux/dcache.h>

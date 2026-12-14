@@ -63,8 +63,6 @@ static void smp_hold_slaves(void *data)
 {
 	struct pause_machine_ctx *ctx = data;
 
-	cant_sleep();
-
 	__atomic_fetch_add(&ctx->entered, 1, __ATOMIC_RELEASE);
 	while (__atomic_load_n(&ctx->release, __ATOMIC_ACQUIRE) == sync_spin)
 		cpu_relax();

@@ -29,7 +29,6 @@ static_assert(1 == 0, "LE only!");
  *  arm64_insn_common - common infrastructure for aarch64 insn patching
  *
  *  currently has:
- *	- shitty insn patching synchronization
  *	- aarch64_insn_patch_text-like abstractions
  * 	- b, bl and adrp encode/decode/resolve
  *
@@ -46,43 +45,12 @@ static_assert(1 == 0, "LE only!");
  *	- hold text_mutex + vmap before IPI+atomics for multi-insn patching (261213)
  *	- loosen atomic sematnics for smp_run_master_exclusive+smp_hold_slave (261214)
  *	- remove single-insn fast path (261214)
- *	- move out synchronization stuff  (261214)
+ *	- move out synchronization stuff and vmap primitives (261214)
  *
  * NOTE: brittle code.
  */
 extern struct mutex text_mutex;
 static struct mutex *text_mutex_p = &text_mutex;
-
-static int vmap_patch_rwpage_get(void *addr_in, uintptr_t *writable_p)
-{
-	if (!addr_in)
-		return -EINVAL;
-
-	uintptr_t addr = (uintptr_t)addr_in;
-	uintptr_t base = addr & PAGE_MASK;
-	uintptr_t offset = addr & ~PAGE_MASK;
-
-	struct page *page;
-	if (is_module_address(base) && is_vmalloc_addr((void *)base))
-		page = vmalloc_to_page((void *)base);
-	else
-		page = phys_to_page(__pa(base));
-	if (!page)
-		return -ENXIO;
-
-	uintptr_t writable_addr = (uintptr_t)vmap(&page, 1, VM_MAP, PAGE_KERNEL);
-	if (!writable_addr)
-		return -ENOMEM;
-
-	*writable_p = writable_addr;
-	return 0;
-}
-
-static void vmap_patch_rwpage_put(const void *writable_p)
-{
-	vunmap(writable_p);
-	smp_mb();
-}
 
 static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 {
@@ -102,6 +70,23 @@ static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 		return ret;
 	__clear_cache_range(addr_in, sizeof(insn));
 	return ret;
+}
+
+// NOTE: caller must hold text_mutex and handle syncing
+static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
+{
+	lockdep_assert_held(text_mutex_p);
+	if (!mutex_is_locked(text_mutex_p)) {
+		pr_info("%s: text_mutex not held! bail out!\n", __func__);
+		return -EPERM;
+	}
+
+	int res = 0;
+	for (int i = 0; i < cnt; i++) {
+		res = vmap_patch_u32_nosync(addrs[i], insns[i]);
+		if (res) break;
+	}
+	return res;
 }
 
 static int write_insns_in_same_page(void *data)
@@ -147,29 +132,11 @@ static void flush_caches(void *p)
 	__clear_cache_range(p, PAGE_SIZE);
 }
 
-// NOTE: caller must hold text_mutex and handle syncing
-static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
-{
-	lockdep_assert_held(text_mutex_p);
-	if (!mutex_is_locked(text_mutex_p)) {
-		pr_info("%s: text_mutex not held! bail out!\n", __func__);
-		return -EPERM;
-	}
-
-	int res = 0;
-	for (int i = 0; i < cnt; i++) {
-		res = vmap_patch_u32_nosync(addrs[i], insns[i]);
-		if (res) break;
-	}
-	return res;
-}
-
 static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 {
 	if (cnt <= 0)
 		return -EINVAL;
 
-	int ret;
 	mutex_lock_guard(text_mutex_p);
 
 	// only allow multi-insn patching that are in same page!
@@ -183,7 +150,7 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	}
 
 	uintptr_t writable_page;
-	ret = vmap_patch_rwpage_get(addrs[0], &writable_page);
+	int ret = vmap_patch_rwpage_get(addrs[0], &writable_page);
 	if (ret)
 		return ret;
 
@@ -202,7 +169,9 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 		.cnt = cnt
 	};
 
-	return pause_machine(write_insns_in_same_page, &args, flush_caches, (void *)page);
+	ret = pause_machine(write_insns_in_same_page, &args, flush_caches, (void *)page);
+	kick_all_cpus_sync();
+	return ret;
 }
 
 // https://support.arm.com/documentation/ddi0602/2022-12/Base-Instructions/B--Branch-
