@@ -11,6 +11,7 @@
 #ifndef __H_PAUSE_MACHINE
 #define __H_PAUSE_MACHINE
 
+#include <linux/hardirq.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/uaccess.h>
@@ -41,9 +42,14 @@
  * NOTES:
  * 	- brittle code.
  *	- do not mistake this for stop_machine, this has way weaker guarantees.
- * 	- If only one CPU is online, @master_fn is executed directly without dispatching callbacks.
  *	- master is preemptible and irqs are still enabled. caller's responsibility on what to do.
- *	- slave is not preemptible, inside IPI callback (smp_call_function).
+ *	- slave is not preemptible, inside IPI callback (smp_call_function), slave_fn should NOT sleep.
+ * 	- If only one CPU is online, @master_fn is executed directly without dispatching slave callbacks.
+ *
+ * Usecase:
+ *	- exclusive execution but sleepable+interruptible (alloc, pagefaults, whatever, j-j-just be fast :p)
+ *	- implicit single cpu-pinning (no cpu to migrate to, slaves are on ipi-spin)
+ *	- quick entry/teardown compared to stop_machine
  *
  * Changelog:
  *	- move out synchronization stuff dedicatedly (261214)
@@ -61,6 +67,9 @@ struct pause_machine_ctx {
 
 static void smp_hold_slaves(void *data)
 {
+	WARN_ON_ONCE(!irqs_disabled());
+	WARN_ON_ONCE(!!preemptible());
+
 	struct pause_machine_ctx *ctx = data;
 
 	__atomic_fetch_add(&ctx->entered, 1, __ATOMIC_RELEASE);
