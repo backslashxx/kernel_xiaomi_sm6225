@@ -92,9 +92,9 @@ static int pause_machine(int (*master_fn)(void *), void *master_arg, void (*slav
 		goto done;
 	}
 
-	ctx.slave_fn = slave_fn;
-	ctx.slave_arg = slave_arg;
-
+	// kinda overkill yes
+	__atomic_store_n(&ctx.slave_fn, slave_fn, __ATOMIC_RELAXED);
+	__atomic_store_n(&ctx.slave_arg, slave_arg, __ATOMIC_RELAXED);
 	__atomic_store_n(&ctx.entered, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&ctx.release, sync_spin, __ATOMIC_RELAXED);
 	__atomic_store_n(&ctx.remaining, other_cpus, __ATOMIC_RELAXED);

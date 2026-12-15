@@ -66,7 +66,7 @@ check_buf:
 	buf = __atomic_load_n(g_buf, __ATOMIC_ACQUIRE);
 	__atomic_store_n(slot, buf, __ATOMIC_RELEASE);
 
-	if (buf != __atomic_load_n(g_buf, __ATOMIC_ACQUIRE))
+	if (buf != __atomic_load_n(g_buf, __ATOMIC_SEQ_CST))
 		goto check_buf;
 
 	return buf;
@@ -75,7 +75,7 @@ check_buf:
 static inline void ksu_selinux_hide_put_buf(struct ksu_hide_buf **unused)
 {
 	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
-	__atomic_store_n(slot, NULL, __ATOMIC_RELEASE);
+	__atomic_store_n(slot, nullptr, __ATOMIC_RELEASE);
 	
 	preempt_enable();
 }

@@ -144,7 +144,7 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 
 	uintptr_t cave_end;
 	int ret = pause_machine(hunt_entry_text_code_cave, (void *)&cave_end);
-	if (!ret) {
+	if (ret) {
 		pr_info("%s: no sizeable code cave found! ret: %d\n", __func__, ret);
 		return ret;
 	}
