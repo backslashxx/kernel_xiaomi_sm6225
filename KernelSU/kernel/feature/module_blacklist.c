@@ -67,7 +67,7 @@ static int ksu_unhook_syscall_init_module(void *unused)
 	// watchdog will flip this anyway, we can loop forever
 	while (!READ_ONCE(ksu_boot_completed))
 		msleep(10000);
-cleanup:
+
 	restore_syscall((void *)&aarch64_init_module, __AARCH64_init_module, (void *)hook_aarch64_init_module_ret, native_sct);
 	restore_syscall((void *)&aarch64_finit_module, __AARCH64_finit_module, (void *)hook_aarch64_finit_module_ret, native_sct);
 

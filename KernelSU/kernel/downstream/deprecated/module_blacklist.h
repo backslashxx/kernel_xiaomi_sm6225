@@ -107,7 +107,7 @@ cleanup:
 	return 0;
 }
 
-static inline void ksu_hook_syscall_init_module(void)
+static void ksu_hook_syscall_init_module(void)
 {
 	replace_syscall((void *)&aarch64_init_module, __AARCH64_init_module, (void *)hook_aarch64_init_module_ret, (void *)sys_call_table);
 	replace_syscall((void *)&aarch64_finit_module, __AARCH64_finit_module, (void *)hook_aarch64_finit_module_ret, (void *)sys_call_table);
@@ -115,7 +115,7 @@ static inline void ksu_hook_syscall_init_module(void)
 	kthread_run(ksu_unhook_syscall_init_module, NULL, "kthread");
 }
 
-static noinline void ksu_extend_module_blacklist()
+static void ksu_extend_module_blacklist()
 {
 	uintptr_t blacklist_pptr = ksu_read_module_blacklist();
 	if (!blacklist_pptr)

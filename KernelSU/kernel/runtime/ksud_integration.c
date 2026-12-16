@@ -28,7 +28,7 @@ static bool ksu_input_hook __read_mostly = true;
 
 #ifdef KSU_CAN_USE_JUMP_LABEL
 DEFINE_STATIC_KEY_TRUE(ksud_vfs_read_key);
-static inline void ksu_disable_vfs_read_branch()
+static void ksu_disable_vfs_read_branch()
 {
 	pr_info("vfs_read_hook: remove vfs_read branches\n");
 	static_branch_disable(&ksud_vfs_read_key);
