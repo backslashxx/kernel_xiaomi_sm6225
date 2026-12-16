@@ -28,6 +28,11 @@ static void reset_avc_cache(u32 seqno)
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 
+// redundant for selinux apply, it already locks itself.
+// this is just so we wont be step on our own feet on
+// some work before apply (see: handle_sepolicy)
+static DEFINE_MUTEX(selinux_rules_mutex);
+
 #if defined(KSU_COMPAT_USE_SELINUX_STATE)
 static struct policydb *get_policydb(void)
 {
@@ -77,7 +82,7 @@ static noinline u32 ksym_get_latest_granting_inc(void)
 
 static int apply_kernelsu_rules_fn(void *ptr)
 {
-	struct policydb *db = (struct policydb *)ptr;
+	struct policydb *db = ptr;
 
 	ksu_type(db, KERNEL_SU_DOMAIN, "domain");
 	ksu_permissive(db, KERNEL_SU_DOMAIN);
@@ -193,6 +198,7 @@ out_unlock:
 	mutex_unlock(&selinux_state.policy_mutex);
 #else
 
+	mutex_lock_guard(&selinux_rules_mutex);
 	db = get_policydb();
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
@@ -587,7 +593,7 @@ static int handle_sepolicy_fn(void *data)
 	int success_cmd_count = 0;
 
 	struct policydb *db = get_policydb();
-	struct handle_sepolicy_args *ctx = (struct handle_sepolicy_args *)data;
+	struct handle_sepolicy_args *ctx = data;
 	u8 *payload = (u8 *)ctx->ctx_payload;
 	u64 data_len = ctx->ctx_data_len;
 
@@ -636,13 +642,12 @@ out:
 	*(int *)(ctx->ctx_success_cmd_count) = success_cmd_count;
 	return ret;
 }
-
 int handle_sepolicy(void __user *user_data, u64 data_len)
 {
 	u8 *payload;
-	int ret = 0;
 	int success_cmd_count = 0;
 
+	mutex_lock_guard(&selinux_rules_mutex);
 	if (!user_data || !data_len)
     		return -EINVAL;
 
@@ -653,30 +658,24 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	if (!payload)
 		return -ENOMEM;
 
-	if (copy_from_user(payload, user_data, (size_t)data_len)) {
-		ret = -EFAULT;
-		goto out_free;
-	}
+	scope_exit(kvfree, payload);
+	if (copy_from_user(payload, user_data, (size_t)data_len))
+		return -EFAULT;
 
-	if (!getenforce()) {
+	if (!getenforce())
 		pr_info("SELinux permissive or disabled when handle policy!\n");
-	}
 
-	struct handle_sepolicy_args ctx = { 0 };
+	struct handle_sepolicy_args ctx;
 	ctx.ctx_success_cmd_count = (void *)&success_cmd_count;
 	ctx.ctx_payload = (void *)payload;
 	ctx.ctx_data_len = (u64)data_len;
 
-	ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
+	int ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
 	if (ret)
-		goto out_free;
+		return ret;
 
 	smp_mb();
 	reset_avc_cache(get_latest_granting_inc());
-	ret = success_cmd_count;
-
-out_free:
-	kvfree(payload);
-	return ret;
+	return success_cmd_count;
 }
 #endif
