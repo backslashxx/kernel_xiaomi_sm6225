@@ -92,4 +92,45 @@ static bool is_kernel_text_uintptr(uintptr_t addr)
 }
 #define is_kernel_text(ptr)	is_kernel_text_uintptr((uintptr_t)ptr)
 
+/**
+ * kworker_run
+ * - still the same kthread context. less predictable
+ * but skips kthread setup/teardown.
+ *
+ * TODO: gradually move light kthread_run stuff to this
+ * e.g. kthread_run -> kworker_run and no renice
+ */
+struct kworker_run_ctx {
+	struct work_struct work;
+	int (*fn)(void *);
+	void *arg;
+};
+
+static void do_kworker_run(struct work_struct *work)
+{
+	struct kworker_run_ctx *kw = (void *)work;
+	if (kw->fn)
+		kw->fn(kw->arg);
+
+	kfree(kw);
+}
+
+// wip
+static int kworker_run(int (*fn)(void *), void *arg, const char *__unused)
+{
+	struct kworker_run_ctx *work = kmalloc(sizeof(*work), (!preemptible()) ? GFP_ATOMIC : GFP_KERNEL);
+	if (!work)
+		return -ENOMEM;
+
+	INIT_WORK(&work->work, do_kworker_run);
+	work->fn = fn;
+	work->arg = arg;
+
+	if (!schedule_work(&work->work)) {
+		kfree(work);
+		return -EBUSY;
+	}
+	return 0;
+}
+
 #endif // __KSU_H_KERNEL_HELPERS

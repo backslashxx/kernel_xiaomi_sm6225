@@ -470,7 +470,6 @@ static int persistent_allow_list_pre(void *data)
 	mutex_lock_guard(&ksu_uid_policy_mutex);
 	pr_info("do_persistent_allow_list: pid: %d started\n", current->pid);
 	scoped_with_init_fs() {
-		escape_to_root_forced();
 		do_persistent_allow_list();
 	}
 	pr_info("do_persistent_allow_list: pid: %d exit\n", current->pid);
@@ -479,7 +478,7 @@ static int persistent_allow_list_pre(void *data)
 
 void ksu_persistent_allow_list()
 {
-	kthread_run(persistent_allow_list_pre, nullptr, "kthread");
+	kworker_run(persistent_allow_list_pre, nullptr, "kthread");
 }
 
 static void migrate_profile(u32 version, struct app_profile *profile)
