@@ -53,6 +53,8 @@
  *
  * Changelog:
  *	- move out synchronization stuff dedicatedly (261214)
+ *
+ * stop_machine at home:
  */
 static constexpr int sync_spin = 0;
 static constexpr int sync_free = 1;
@@ -67,6 +69,8 @@ struct pause_machine_ctx {
 
 static void smp_hold_slaves(void *data)
 {
+	// No scheduling. Just spin.
+	// No thoughts. Head empty.
 	WARN_ON_ONCE(!irqs_disabled());
 	WARN_ON_ONCE(!!preemptible());
 

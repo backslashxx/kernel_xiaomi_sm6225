@@ -479,7 +479,7 @@ static int persistent_allow_list_pre(void *data)
 
 void ksu_persistent_allow_list()
 {
-	kthread_run(persistent_allow_list_pre, NULL, "allowlist");
+	kthread_run(persistent_allow_list_pre, nullptr, "kthread");
 }
 
 static void migrate_profile(u32 version, struct app_profile *profile)

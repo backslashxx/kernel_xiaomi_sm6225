@@ -240,7 +240,7 @@ rename_hook_done:
 	replace_syscall((void *)&armeabi_read, __ARMEABI_read, (void *)hook_armeabi_read, compat_sct);
 #endif
 	replace_syscall((void *)&aarch64_read, __AARCH64_read, (void *)hook_aarch64_read, native_sct);
-	kthread_run(ksu_syscall_table_restore, NULL, "kthread");
+	kthread_run(ksu_syscall_table_restore, nullptr, "kthread");
 #endif // !CONFIG_KSU_TAMPER_SYSCALL_TABLE && !CONFIG_KSU_HACK_ARM64_BRANCH_LINK
 
 	target_callsite = kallsyms_lookup_retry("proc_pid_attr_write"); // fn ptr on dispatch table

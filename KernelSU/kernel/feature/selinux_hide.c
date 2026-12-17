@@ -405,7 +405,7 @@ void __init ksu_selinux_hide_init()
 	ksu_selinux_hide_alloc_hazptr_slot();
 
 	// we init this on a kthread
-	kthread_run(ksu_selinux_hide_init_thread, NULL, "kthread");
+	kthread_run(ksu_selinux_hide_init_thread, nullptr, "kthread");
 
 	if (ksu_register_feature_handler(&selinux_hide_handler)) {
 		pr_err("Failed to register selinux_hide feature handler\n");

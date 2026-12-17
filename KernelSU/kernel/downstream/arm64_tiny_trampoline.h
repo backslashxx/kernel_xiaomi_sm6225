@@ -53,6 +53,8 @@ static_assert(1 == 0, "LE only!");
  *	- something something, init (2611XX)
  *	- blah blah, forgot to create logs (2612XX)
  *	- run code_cave scan inside smp_run_cpus_parked, minimizes critical window atleast (261213)
+ *
+ * It's free real estate!
  */
 static void generate_trampoline(uint32_t buf[], uint64_t target)
 {

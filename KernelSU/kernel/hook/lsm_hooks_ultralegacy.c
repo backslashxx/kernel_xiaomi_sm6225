@@ -77,15 +77,16 @@ static __nocfi bool verify_selinux_cred_free(void *fn_ptr)
 	if (!fn_ptr)
 		return false;
 
+	// Schrodinger's kfree(NULL):
+	// hand a random kernel pointer zeroed cred, if it writes 0x7UL
+	// and it survives, we found selinux_cred_free.
 	// ref: https://elixir.bootlin.com/linux/v3.18.140/source/security/selinux/hooks.c#L3474
 	void (*selinux_cred_free_fn)(struct cred *) = fn_ptr;
 
-	struct cred dummy_cred;
-
-	// explicitly set it to NULL
-	// make sure this happens!
+	// explicitly set it to NULL, make sure this happens!
 	// #1. it wont trigger BUG_ON
 	// #2. this way it will kfree(NULL), which does nothing
+	struct cred dummy_cred;
 	*(void **)&dummy_cred.security = nullptr;
 	barrier();
 

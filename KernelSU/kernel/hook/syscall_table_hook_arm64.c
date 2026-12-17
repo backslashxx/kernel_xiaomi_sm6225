@@ -397,7 +397,7 @@ static void syscall_table_ksud_hook_init()
 #endif // COMPAT
 
 	// start unreg kthread
-	kthread_run(ksu_syscall_table_restore, NULL, "unhook");
+	kthread_run(ksu_syscall_table_restore, nullptr, "kthread");
 }
 
 static __init int ksu_syscall_table_hook_init()

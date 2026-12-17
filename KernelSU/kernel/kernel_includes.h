@@ -331,8 +331,6 @@ static __nocfi __always_inline void *memset_explicit(void *s, int c, size_t coun
  */
 #if defined(__clang__)
 #define assume(expr) __builtin_assume(expr)
-//#elif defined(__GNUC__) && (__GNUC__ >= 13)
-//#define assume(expr) __attribute__((assume(expr)))
 #else
 #define assume(expr) do {			\
 	if (unlikely(!(expr)))			\
@@ -394,7 +392,6 @@ static __nocfi __always_inline void *memset_explicit(void *s, int c, size_t coun
  *
  * - nonstandard, this exists as an extension on gcc and clang
  * - can be used with atomics on arm64 via ldxp+stxp or LSE / LSE2, no neon entry required.
- *
  */
 #if defined(CONFIG_64BIT) && defined(__SIZEOF_INT128__) && (__SIZEOF_INT128__ == 16)
 #define COMPILER_HAS_INT128
@@ -421,6 +418,8 @@ typedef unsigned __int128 uint128_t;
  *
  * reinterpret_func(fn_src, func)
  * - reinterpret func as fn_src, calls func, functions known at comptime, direct calls
+ *
+ * This is not undefined behavior. This is a negotiation with the compiler.
  */
 #define reinterpret_as(__type_t, _var)	(*(__type_t __may_alias *)(void __may_alias *)&(_var))
 #define reinterpret_fptr(fn_src, fptr)	reinterpret_as(typeof(fn_src) *, (fptr))
@@ -441,7 +440,7 @@ typedef unsigned __int128 uint128_t;
 
 /**
  * __attribute__((__cleanup__(fn)))
- * - pseudo-raii / defer / scoped cleanup on C 
+ * RAII at home. Do NOT tell C++ people about this.
  *
  * NOTE: passes address of variable attributed to fn()
  */
@@ -454,12 +453,22 @@ typedef unsigned __int128 uint128_t;
 #define __rnd_concat(a, b)	__rnd_concat2(a, b)
 #define __rnd_dummy_var		__rnd_concat(__dummy_var_, __COUNTER__)
 
+/**
+ * guarded/scoped resources
+ * - something like guard(_name) on linux kernel
+ * - OR https://en.cppreference.com/cpp/thread/lock_guard
+ *
+ * however we are NOT gonna import the whole CLASS family
+ * so every guarded resource we plan to use will have to be handled here manually.
+ */
 // scoped lock, mutex
 static __always_inline void mutex_unlock_byref(struct mutex **m) { mutex_unlock(*m); }
+#define mutex_lock_scope_impl(lock, __mtx, __cond)	\
+					for (struct mutex *__mtx __cleanup(mutex_unlock_byref) = (mutex_lock(lock), (lock)), \
+						*__cond = __mtx; !!__cond; __cond = nullptr)
+#define mutex_lock_scope(lock)		mutex_lock_scope_impl(lock, __rnd_dummy_var, __rnd_dummy_var)
 #define mutex_unlock_deferred(lock)	struct mutex *__rnd_dummy_var __cleanup(mutex_unlock_byref) = (lock)
 #define mutex_lock_guard(lock)		mutex_lock(lock); mutex_unlock_deferred(lock)
-#define mutex_lock_scope(lock)		for (struct mutex *__mtx __cleanup(mutex_unlock_byref) = (mutex_lock(lock), (lock)), \
-					*__mtx_cond = __mtx; !!__mtx_cond; __mtx_cond = nullptr)
 
 // scoped lock, spinlock
 static __always_inline void spin_unlock_byref(spinlock_t **lock) { spin_unlock(*lock); }
@@ -492,8 +501,11 @@ static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
  *	...
  * } // kfree(memory) is called here
  *
- * destructor is of type void (*)(const void *); so for extensive uses
- * prepare your destructor, anonymous structs are your friend.
+ * destructor is of type void (*)(const void *);
+ * for extensive uses prepare your own destructor.
+ * Yes, destructors in C.
+ *
+ * - no classes were harmed in the making of this.
  */
 struct scope_exit_ctx { void (*cb)(const void *); void *arg; };
 static __always_inline void scope_exit_run(struct scope_exit_ctx *ctx)

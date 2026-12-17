@@ -87,6 +87,7 @@ static inline void ksu_selinux_hide_hazptr_free(struct ksu_hide_buf *old_ptr)
 
 	// acquire it on ALL cpus!
 	// only free it once ALL slots say that their slot no longer contains old ptr
+	// if a reader sleeps while owning a hazard slot, your phone is now a hand warmer.
 	unsigned int cpu;
 	for_each_possible_cpu(cpu) {
 		struct ksu_hide_buf **slot = per_cpu_ptr(ksu_selinux_hide_hazptr_slot, cpu);

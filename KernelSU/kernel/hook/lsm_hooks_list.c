@@ -301,12 +301,12 @@ static __init void ksu_lsm_hook_init(void)
 
 #if !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 	LSM_HACK_INIT(file_permission, ksu_file_permission);
-	kthread_run(ksu_restore_file_permission, NULL, "kthread");
+	kthread_run(ksu_restore_file_permission, nullptr, "kthread");
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
 	LSM_HACK_INIT(bprm_set_creds, ksu_bprm_set_creds);
-	kthread_run(ksu_restore_bprm_set_creds, NULL, "kthread");
+	kthread_run(ksu_restore_bprm_set_creds, nullptr, "kthread");
 #endif
 
 }

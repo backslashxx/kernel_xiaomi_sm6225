@@ -249,7 +249,7 @@ static void syscall_table_ksud_hook_init()
 	replace_syscall((void *)&armeabi_read, __ARMEABI_read, (void *)hook_armeabi_read, native_sct);
 
 	// start unreg kthread
-	kthread_run(ksu_syscall_table_restore, NULL, "unhook");
+	kthread_run(ksu_syscall_table_restore, nullptr, "kthread");
 }
 
 static __init int ksu_syscall_table_hook_init()
