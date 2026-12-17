@@ -95,7 +95,11 @@ static bool is_kernel_text_uintptr(uintptr_t addr)
 /**
  * kworker_run
  * - still the same kthread context. less predictable
- * but skips kthread setup/teardown.
+ * but lighter as it skips kthread setup/teardown.
+ *
+ * Usage:
+ *	int ret = kworker_run(offloaded_fn, arg);
+ *	int ret = kworker_run_delayed(offloaded_fn, arg, 5000);
  *
  * TODO: gradually move light kthread_run stuff to this
  * e.g. kthread_run -> kworker_run and no renice
@@ -115,8 +119,7 @@ static void do_kworker_run(struct work_struct *work)
 	kfree(kw);
 }
 
-// wip
-static int kworker_run(int (*fn)(void *), void *arg, const char *__unused)
+static int kworker_run(int (*fn)(void *), void *arg)
 {
 	struct kworker_run_ctx *work = kmalloc(sizeof(*work), (!preemptible()) ? GFP_ATOMIC : GFP_KERNEL);
 	if (!work)
@@ -132,5 +135,41 @@ static int kworker_run(int (*fn)(void *), void *arg, const char *__unused)
 	}
 	return 0;
 }
+
+struct kworker_delayed_ctx {
+	struct delayed_work work;
+	int (*fn)(void *);
+	void *arg;
+};
+
+static void do_kworker_delayed(struct work_struct *work)
+{
+	static_assert(offsetof(struct delayed_work, work) == 0);
+	struct kworker_delayed_ctx *kw = (void *)work;
+	if (kw->fn)
+		kw->fn(kw->arg);
+
+	kfree(kw);
+}
+
+static int kworker_run_delayed(int (*fn)(void *), void *arg, unsigned int delay_ms)
+{
+	struct kworker_delayed_ctx *kw = kmalloc(sizeof(*kw), (!preemptible()) ? GFP_ATOMIC : GFP_KERNEL);
+	if (!kw)
+		return -ENOMEM;
+
+	INIT_DELAYED_WORK(&kw->work, do_kworker_delayed);
+	kw->fn = fn;
+	kw->arg = arg;
+
+	if (!schedule_delayed_work(&kw->work, msecs_to_jiffies(delay_ms))) {
+		kfree(kw);
+		return -EBUSY;
+	}
+
+	return 0;
+}
+// kworker_delayed(my_callback, my_data, 5 * HZ, "unused");
+
 
 #endif // __KSU_H_KERNEL_HELPERS

@@ -258,10 +258,11 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
 
 static void throne_tracker_fn(bool prune_only)
 {
+	const struct cred *old_cred = override_creds(ksu_cred);
 	struct file *fp = filp_open(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
 	if (IS_ERR(fp)) {
 		pr_err("%s: open " SYSTEM_PACKAGES_LIST_PATH " failed: %ld\n", __func__, PTR_ERR(fp));
-		return;
+		goto out_revert_cred;
 	}
 
 	struct list_head uid_list;
@@ -380,7 +381,9 @@ out:
 	list_for_each_entry_safe (np, n, &uid_list, list) {
 		list_del(&np->list);
 		kfree(np);
-	}	
+	}
+out_revert_cred:
+	revert_creds(old_cred);
 }
 
 static __always_inline int throne_tracker_routine(void *data)
@@ -413,11 +416,6 @@ test_list:
 	goto test_list;	
 
 start_tt:
-	// lessen that window where user opens manager right away, yet its not crowned
-	set_user_nice(current, -10);
-
-	// this in exchange of override creds, we escape this whole thread.
-	escape_to_root_forced();
 	throne_tracker_fn(prune_only);
 
 	pr_info("throne_tracker: pid: %d exit!\n", current->pid);
@@ -446,7 +444,7 @@ first_run:
 threaded:
 #endif
 	// HACK: force cast prune_only to be a void *
-	kthread_run(throne_tracker_thread, (void *)prune_only, "kthread");
+	kworker_run(throne_tracker_thread, (void *)prune_only);
 }
 
 void __init ksu_throne_tracker_init()

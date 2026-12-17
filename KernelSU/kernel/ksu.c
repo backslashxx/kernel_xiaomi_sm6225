@@ -332,7 +332,7 @@ static int __init kernelsu_lkm_init(void)
 	on_boot_completed();
 
 	ksu_feature_apply_forced();
-	kthread_run(ksu_disable_preinit_branch, nullptr, "kthread");
+	kworker_run(ksu_disable_preinit_branch, nullptr);
 
 	if (!!getenforce())
 		return 0;
