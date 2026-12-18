@@ -386,14 +386,11 @@ out_revert_cred:
 	revert_creds(old_cred);
 }
 
-static __always_inline int throne_tracker_routine(void *data)
+static __always_inline int throne_tracker_pre(void *data)
 {
 	// now de-void it here
 	bool prune_only = (bool)data;
-
-	pr_info("throne_tracker: pid: %d started\n", current->pid);
-
-	mutex_lock_guard(&throne_tracker_mutex);
+	pr_info("throne_tracker: %s / %d init!\n", current->comm, current->pid);
 
 test_tmp:
 	if (!is_path_existing("/data/system/packages.list.tmp"))
@@ -418,14 +415,22 @@ test_list:
 start_tt:
 	throne_tracker_fn(prune_only);
 
-	pr_info("throne_tracker: pid: %d exit!\n", current->pid);
+	pr_info("throne_tracker: %s / %d exit!\n", current->comm, current->pid);
 	return 0;
 }
 
 static int throne_tracker_thread(void *data)
 {
+	mutex_lock_guard(&throne_tracker_mutex);
+
+	// lessen that window where user opens manager right away, yet its not crowned
+	int old_nice = task_nice(current);
+	set_user_nice(current, -10);
+
 	scoped_with_init_fs()
-		return throne_tracker_routine(data);
+		throne_tracker_pre(data);
+
+	set_user_nice(current, old_nice);
 	return 0;
 }
 

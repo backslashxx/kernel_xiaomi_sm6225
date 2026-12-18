@@ -664,7 +664,7 @@ static void stop_init_rc_hook()
 	ksu_disable_vfs_read_branch();
 	ksu_disable_preinit_branch(nullptr);
 
-	kworker_run_delayed(ksu_hook_watchdog, nullptr, 60000);
+	kworker_delayed(ksu_hook_watchdog, nullptr, 60000);
 }
 
 static void ksu_stop_input_hook_runtime()
