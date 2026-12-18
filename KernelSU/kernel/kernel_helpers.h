@@ -97,12 +97,13 @@ static bool is_kernel_text_uintptr(uintptr_t addr)
  * - escape waiting / polling / blocking work to a kworker
  *
  * Usage:
- *	int ret = kworker_run(offloaded_fn, arg);		// run once no delay
- *	int ret = kworker_delayed(offloaded_fn, arg, 5000);	// run once with custom delay
- *	int ret = kworker_poll(offloaded_fn, arg, 5000);	// tries forever
- *	int ret = kworker_poll(offloaded_fn, arg, 5000, 3);	// tries trice
+ *	int ret = kworker_run(offloaded_fn, arg);		// runs once no delay
+ *	int ret = kworker_delayed(offloaded_fn, arg, 5000);	// runs once with custom delay
+ *	int ret = kworker_poll(offloaded_fn, arg, 5000);	// unlimited tries every 5000ms
+ *	int ret = kworker_poll(offloaded_fn, arg, 5000, 3);	// tries thrice every 5000ms
  *
- * callback function is of type int (*)(void *), just like kthread_run / stop_machine
+ * callback function is of type int (*)(void *), like kthread_run / stop_machine
+ * only a return of '0' is considered success.
  *
  * NOTES:
  * 	- different than kthread where if we mutate current, we have to restore it, else next user retains state.
@@ -129,11 +130,13 @@ static void do_kworker_poll(struct work_struct *work)
 		return;
 	}
 
-	if (kw->fn(kw->arg) == 0) {
+	int ret = kw->fn(kw->arg);
+	if (!ret) {
 		kfree(kw);
 		return;
 	}
 
+	// 0 means unlimited
 	if (kw->remaining) {
 		kw->remaining--;
 		if (kw->remaining == 0) {
