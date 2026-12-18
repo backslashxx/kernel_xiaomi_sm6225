@@ -51,7 +51,7 @@ static __nocfi int ksu_bprm_set_creds(struct linux_binprm *bprm)
 		goto capability_fn;
 
 	pr_info("bprm_set_creds: escape init executing %s with pid: %d\n", bprm->filename, current->pid);
-	escape_to_root_forced(); // give this context all permissions
+	escape_to_root_for_init();
 
 capability_fn:
 	return reinterpret_fptr(ksu_bprm_set_creds, bprm_set_creds_fn)(bprm);
