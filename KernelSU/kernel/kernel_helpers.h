@@ -94,19 +94,21 @@ static bool is_kernel_text_uintptr(uintptr_t addr)
 
 /**
  * kworker_run / kworker_poll / kworker_delayed
- * - still the same kthread context. a bit less predictable
- * but lighter as it skips kthread setup/teardown.
+ * - escape waiting / polling / blocking work to a kworker
  *
  * Usage:
- *	int ret = kworker_run(offloaded_fn, arg);
+ *	int ret = kworker_run(offloaded_fn, arg);		// run once no delay
+ *	int ret = kworker_delayed(offloaded_fn, arg, 5000);	// run once with custom delay
  *	int ret = kworker_poll(offloaded_fn, arg, 5000);	// tries forever
  *	int ret = kworker_poll(offloaded_fn, arg, 5000, 3);	// tries trice
- *	int ret = kworker_delayed(offloaded_fn, arg, 5000);	// tries once
  *
- * TODO: 
- * 	- gradually move light kthread_run stuff to this
- * 		e.g. kthread_run -> kworker_run and no renice
- *	- also rethink retry/polling loops
+ * callback function is of type int (*)(void *), just like kthread_run / stop_machine
+ *
+ * NOTES:
+ * 	- different than kthread where if we mutate current, we have to restore it, else next user retains state.
+ * 	- still the same kthread context. a bit less predictable in theory
+ *	- lighter as it skips kthread setup/teardown.
+ *	- for k7.3+ w/ fs operations, do NOT forget to scoped_with_init_fs, else, it gets nullfs's namespace.
  */
 struct kworker_poll_ctx {
 	struct delayed_work work;
