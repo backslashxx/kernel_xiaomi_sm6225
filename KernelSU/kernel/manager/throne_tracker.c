@@ -425,13 +425,16 @@ static int throne_tracker_thread(void *data)
 	set_user_nice(current, -10);
 
 	scoped_with_init_fs() {
+		struct cred *old_cred = prepare_creds();
+		if (!old_cred)
+			goto bail;
+
 		// not init, we just need ksu context.
-		const struct cred *c = get_cred(current->cred); // +1
 		escape_to_root_for_init();
 		throne_tracker_pre(data);
-		commit_creds(c); // -1
+		commit_creds(old_cred);
 	}
-
+bail:
 	set_user_nice(current, old_nice);
 	return 0;
 }
