@@ -329,10 +329,8 @@ bail_out:
 // init kthread
 static int ksu_selinux_hide_init_thread(void *data)
 {
-	set_user_nice(current, 19); // low prio
-
-	while (READ_ONCE(ksu_vfs_read_hook))
-		msleep(1000);
+	if (READ_ONCE(ksu_vfs_read_hook))
+		return -EAGAIN;
 
 	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array(KERNEL_SU_DOMAIN));
 	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, string_array(KERNEL_SU_FILE));
@@ -405,7 +403,7 @@ void __init ksu_selinux_hide_init()
 	ksu_selinux_hide_alloc_hazptr_slot();
 
 	// we init this on a kthread
-	kthread_run(ksu_selinux_hide_init_thread, nullptr, "kthread");
+	kworker_poll(ksu_selinux_hide_init_thread, nullptr, 1000);
 
 	if (ksu_register_feature_handler(&selinux_hide_handler)) {
 		pr_err("Failed to register selinux_hide feature handler\n");

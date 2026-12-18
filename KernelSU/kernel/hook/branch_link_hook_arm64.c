@@ -551,9 +551,8 @@ static int bl_hook_execve(void)
 
 static int bl_hack_init_thread(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (READ_ONCE(ksu_input_hook))
-		msleep(5000);
+	if (READ_ONCE(ksu_input_hook))
+		return -EAGAIN;
 
 	bool faccessat = !!!bl_hook_faccessat();
 	bool newfstatat = !!!bl_hook_newfstatat();
@@ -562,7 +561,6 @@ static int bl_hack_init_thread(void *data)
 	pr_info("branch_link: done! faccessat: %s newfstatat: %s execve: %s\n", (faccessat) ? "ok" : "fail", (newfstatat) ? "ok" : "fail", (execve) ? "ok" : "fail");
 
 	dotted_kallsyms_destroy_hash_array();
-
 	return 0;
 }
 
@@ -574,12 +572,12 @@ static int ksu_branch_link_patch_init()
 	syscall_table_sucompat_enable();
 
 	/**
-	 *  we move sucompat hook initialization to a kthread
-	 *  due to it falling back to a bruteforce ksym lookup if !kprobes
-	 *  it somewhat takes 0.5 ~ 1s to scan whole kernel _stext to _etext
-	 *  so this better be offloaded
+	 * we move sucompat hook initialization to a kthread
+	 * due to it falling back to a bruteforce ksym lookup if !kprobes
+	 * it somewhat takes 0.5 ~ 1s to scan whole kernel _stext to _etext
+	 * so this better be offloaded
 	 */
-	kthread_run(bl_hack_init_thread, nullptr, "kthread");
+	kworker_poll(bl_hack_init_thread, nullptr, 5000);
 
 	return 0;
 }

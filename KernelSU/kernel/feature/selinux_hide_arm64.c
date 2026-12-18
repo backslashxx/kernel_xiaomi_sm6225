@@ -331,7 +331,7 @@ __overloaded static int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SI
 	int(*)(SECURITY_CONTEXT_TO_SID_legacy): sh_security_context_to_sid_legacy	\
 )
 
-static inline int patch_branch_context_to_sid_inode_setxattr(void)
+static int patch_branch_context_to_sid_inode_setxattr(void)
 {
 	uintptr_t target_callsite = kallsyms_lookup_retry("selinux_inode_setxattr");
 	uintptr_t symbol_addr = kallsyms_lookup_retry("security_context_to_sid_core");
@@ -364,7 +364,7 @@ failure_xattr:
 	return ret;
 }
 
-static inline void init_arm64_selinux_hide(void)
+static void init_arm64_selinux_hide(void)
 {
 	// NOTE: we don't touch setprocattr here due to '\n' clause
 	// https://elixir.bootlin.com/linux/v4.14.1/source/security/selinux/hooks.c#L5972

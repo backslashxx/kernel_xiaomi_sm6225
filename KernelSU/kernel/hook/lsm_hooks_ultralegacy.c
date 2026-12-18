@@ -306,18 +306,16 @@ do {											\
 
 static int ksu_restore_file_permission(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (READ_ONCE(ksu_vfs_read_hook))
-		msleep(5000);
+	if (READ_ONCE(ksu_vfs_read_hook))
+		return -EAGAIN;
 	LSM_HACK_RESTORE(file_permission);
 	return 0;
 }
 
 static int ksu_restore_bprm_set_creds(void *data)
 {
-	set_user_nice(current, 19); // low prio
-	while (!READ_ONCE(ksu_boot_completed))
-		msleep(10000);
+	if (!READ_ONCE(ksu_boot_completed))
+		return -EAGAIN;
 	LSM_HACK_RESTORE(bprm_set_creds);
 	return 0;
 }
@@ -335,14 +333,14 @@ static inline void ksu_register_lsm_hook(void)
 	LSM_HACK_INIT(inode_rename, ksu_inode_rename);
 
 	LSM_HACK_INIT(bprm_set_creds, ksu_bprm_set_creds);
-	kthread_run(ksu_restore_bprm_set_creds, NULL, "kthread");
+	kworker_poll(ksu_restore_bprm_set_creds, nullptr, 10000);
 
 	LSM_HACK_INIT(setprocattr, ksu_setprocattr);
 	LSM_HACK_INIT(inode_setxattr, ksu_inode_setxattr);
 
 #if !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 	LSM_HACK_INIT(file_permission, ksu_file_permission);
-	kthread_run(ksu_restore_file_permission, nullptr, "kthread");
+	kworker_poll(ksu_restore_file_permission, nullptr, 5000);
 #endif
 }
 

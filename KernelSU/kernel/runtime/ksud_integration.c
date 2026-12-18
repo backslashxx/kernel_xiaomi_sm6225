@@ -647,13 +647,21 @@ static int vol_detector_exit()
  */
 static int ksu_hook_watchdog(void *data)
 {
-	if (!READ_ONCE(ksu_input_hook))
-		return 0;
+	set_user_nice(current, 19); // low prio
+	pr_info("%s: kthread init!\n", __func__);
+
+	for (int i = 0; i < 12; i++) {
+		if (!READ_ONCE(ksu_input_hook))
+			goto bail;
+		msleep(5000);
+	}
 
 	// if this path gets triggerred, it means theres no ksud
 	pr_info("%s: ksud probably absent, closing hooks!\n", __func__);
 	ksu_stop_input_hook_runtime();
 	ksu_boot_completed = true;
+bail:
+	pr_info("%s: kthread exit!\n", __func__);
 	return 0;
 }
 
@@ -664,7 +672,7 @@ static void stop_init_rc_hook()
 	ksu_disable_vfs_read_branch();
 	ksu_disable_preinit_branch(nullptr);
 
-	kworker_delayed(ksu_hook_watchdog, nullptr, 60000);
+	kthread_run(ksu_hook_watchdog, nullptr, "kthread");
 }
 
 static void ksu_stop_input_hook_runtime()
