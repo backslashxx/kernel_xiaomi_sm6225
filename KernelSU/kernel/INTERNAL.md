@@ -73,7 +73,7 @@
 ### kthread / kworker
 - theres a lot of these on the codebase even for mundane tasks
 - turning off hooks, watchdogs, garbage collection basically
-- migrating kthread to kworker still in-progress
+- we keep throne_tracker on a kthread
 
 ## 'We need to see the compiler as an enemy' section.
 - constexpr is broken on clang <19 even on -std=gnu23. IR generation fails.
