@@ -70,10 +70,10 @@
 - if theres no ksud to call it, it will disable itself 30s after init.rc load
 - this should be enough allowance time from init.rc to post-fs-data
 
-### kthread / kworker
+### kworkers
 - theres a lot of these on the codebase even for mundane tasks
 - turning off hooks, watchdogs, garbage collection basically
-- we keep throne_tracker on a kthread
+- kthreads were used before, kworker usage is now properly abstracted, we moved to it
 
 ## 'We need to see the compiler as an enemy' section.
 - constexpr is broken on clang <19 even on -std=gnu23. IR generation fails.

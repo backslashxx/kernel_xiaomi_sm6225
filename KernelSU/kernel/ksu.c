@@ -325,7 +325,7 @@ static int __init kernelsu_lkm_init(void)
 	apply_kernelsu_rules();
 	cache_sid();
 	setup_ksu_cred();
-	escape_to_root_forced();
+	escape_to_root_for_init();
 
 	track_throne(false);
 	on_post_fs_data();
