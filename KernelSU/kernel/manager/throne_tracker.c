@@ -426,7 +426,7 @@ static int throne_tracker_thread(void *data)
 
 	scoped_with_init_fs() {
 		// not init, we just need ksu context.
-		auto c = get_cred(current->cred); // +1
+		const struct cred *c = get_cred(current->cred); // +1
 		escape_to_root_for_init();
 		throne_tracker_pre(data);
 		commit_creds(c); // -1

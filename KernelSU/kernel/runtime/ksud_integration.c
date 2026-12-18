@@ -647,11 +647,22 @@ static int vol_detector_exit()
  */
 static int ksu_hook_watchdog(void *data)
 {
-	if (!READ_ONCE(ksu_input_hook))
-		return 0;
+	static volatile int tries = 0;
+	if (++tries >= 12) {
+		pr_info("watchdog: bite! %d\n", tries);
+		goto close;
+	}
 
-	// if this path gets triggerred, it means theres no ksud
-	pr_info("%s: ksud probably absent, closing hooks!\n", __func__);
+	if (!READ_ONCE(ksu_input_hook)) {
+		pr_info("watchdog: rest! %d\n", tries);
+		return 0;
+	}
+
+	pr_info("watchdog: bark! %d\n", tries);
+	return -EAGAIN;
+
+close:;	// if this path gets triggerred, it means theres no ksud
+	pr_info("watchdog: ksud probably absent, closing hooks!\n");
 	ksu_stop_input_hook_runtime();
 	ksu_boot_completed = true;
 	return 0;
@@ -664,7 +675,7 @@ static void stop_init_rc_hook()
 	ksu_disable_vfs_read_branch();
 	ksu_disable_preinit_branch(nullptr);
 
-	kworker_delayed(ksu_hook_watchdog, nullptr, 60000);
+	kworker_poll(ksu_hook_watchdog, nullptr, 5000);
 }
 
 static void ksu_stop_input_hook_runtime()
