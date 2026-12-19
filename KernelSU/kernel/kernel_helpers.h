@@ -15,7 +15,8 @@
 /**
  * deferred functions, for scope_exit
  */
-static __always_inline void path_put_deferred(const void *arg) { path_put((void *)arg); }
+DEFINE_SCOPE_EXIT(kvfree, void *);
+DEFINE_SCOPE_EXIT(path_put, struct path *);
 
 /**
  * small helper to check if path exists
@@ -46,7 +47,7 @@ static bool is_file_stable(const char *path)
 	if (kern_path(path, 0, &kpath))
 		return false;
 
-	scope_exit(path_put_deferred, &kpath);
+	scope_exit(path_put, &kpath);
 
 	// just being defensive
 	if (!kpath.dentry)
@@ -70,7 +71,7 @@ static bool is_file_unlocked(const char *path)
 	if (kern_path(path, 0, &kpath))
 		return false;
 
-	scope_exit(path_put_deferred, &kpath);
+	scope_exit(path_put, &kpath);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0) 
 	if (inode_is_locked(kpath.dentry->d_inode)) return false;
 #else
