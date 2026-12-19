@@ -126,29 +126,20 @@ static void do_kworker_poll(struct work_struct *work)
 	static_assert(offsetof(struct kworker_poll_ctx, work) == 0);
 	struct kworker_poll_ctx *kw = (void *)work;
 
-	if (!kw->fn) {
-		kfree(kw);
+	scope_exit(kfree, kw, __kw);
+	if (!kw->fn)
 		return;
-	}
 
-	int ret = kw->fn(kw->arg);
-	if (!ret) {
-		kfree(kw);
+	if (!kw->fn(kw->arg))
 		return;
-	}
 
 	// 0 means unlimited
-	if (kw->remaining) {
-		kw->remaining--;
-		if (kw->remaining == 0) {
-			kfree(kw);
-			return;
-		}
-	}
+	if (!!kw->remaining && --kw->remaining == 0)
+		return;
 
 	// queue it again
-	if (!schedule_delayed_work(&kw->work, msecs_to_jiffies(kw->interval_ms)))
-		kfree(kw);
+	if (!!schedule_delayed_work(&kw->work, msecs_to_jiffies(kw->interval_ms)))
+		scope_exit_cancel(__kw);
 }
 
 static int kworker_poll_impl(int (*fn)(void *), void *arg, const unsigned int interval_ms,
