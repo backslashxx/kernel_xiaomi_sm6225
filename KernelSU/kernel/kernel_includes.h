@@ -51,7 +51,6 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/errno.h>
-#include <linux/eventpoll.h>
 #include <linux/export.h>
 #include <linux/fdtable.h>
 #include <linux/file.h>
