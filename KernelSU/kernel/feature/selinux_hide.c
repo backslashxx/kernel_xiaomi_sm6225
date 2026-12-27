@@ -30,19 +30,26 @@
 
 // enabled by default
 static bool ksu_selinux_hide_enabled __read_mostly = true;
+static __always_inline bool should_hide_selinux(void)
+{
+	if (unlikely(!ksu_selinux_hide_enabled))
+		return false;
+
+	// only hook when seccomp is enabled
+	if (!is_seccomp_enabled())
+		return false;
+
+	// only appuid
+	if (current_uid().val < 10000)
+		return false;
+
+	return true;
+}
 
 // selinux_setprocattr handler
 static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *value, size_t size)
 {
-	if (unlikely(!ksu_selinux_hide_enabled))
-		return 0;
-
-	// only hook when seccomp is enabled
-	if (!is_seccomp_enabled())
-		return 0;
-
-	// only appuid
-	if (current_uid().val < 10000)
+	if (!should_hide_selinux())
 		return 0;
 
 	if (!size)
@@ -69,15 +76,7 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 
 static __always_inline int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size)
 {
-	if (unlikely(!ksu_selinux_hide_enabled))
-		return 0;
-
-	// only hook when seccomp is enabled
-	if (!is_seccomp_enabled())
-		return 0;
-
-	// only appuid
-	if (current_uid().val < 10000)
+	if (!should_hide_selinux())
 		return 0;
 
 	if (!size)
@@ -120,13 +119,7 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, const void
 static ssize_t (*selinux_transaction_write_fn)(struct file *file, const char __user *buf, size_t size, loff_t *pos) __read_mostly = nullptr;
 static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
 {
-	if (unlikely(!ksu_selinux_hide_enabled))
-		goto skip_destroy;
-
-	if (!is_seccomp_enabled())
-		goto skip_destroy;
-
-	if (current_uid().val < 10000)
+	if (!should_hide_selinux())
 		goto skip_destroy;
 
 #define SEL_CONTEXT 5
@@ -183,6 +176,8 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 
 skip_destroy:
 	return selinux_transaction_write_fn(file, buf, size, pos);
+#undef SEL_CONTEXT
+#undef SEL_ACCESS
 }
 
 static void ksu_init_hook_transaction_ops_write()
@@ -267,30 +262,21 @@ static int ksu_prepare_fake_status_page()
 static int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp) __read_mostly = nullptr;
 static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *filp)
 {
-	if (unlikely(!ksu_selinux_hide_enabled))
-		goto orig_page;
+	int ret = sel_open_handle_status_fn(inode, filp);
+	if (ret)
+		return ret;
 
-	if (!is_seccomp_enabled())
-		goto orig_page;
-
-	if (current_uid().val < 10000)
-		goto orig_page;
+	if (!should_hide_selinux())
+		return ret;
 
 	assume(!!ksu_fake_status_page);
 	if (unlikely(!ksu_fake_status_page))
-		goto orig_page;
-
-	struct page *status = ksu_selinux_kernel_status_page();
-	if (!status)
-		return -ENOMEM;
+		return ret;
 
 	filp->private_data = ksu_fake_status_page;
 
 	pr_info("selinux_hide: sel_open_handle_status: served fake_page\n");
-	return 0;
-
-orig_page:
-	return sel_open_handle_status_fn(inode, filp);
+	return ret;
 }
 #undef ksu_selinux_kernel_status_page
 

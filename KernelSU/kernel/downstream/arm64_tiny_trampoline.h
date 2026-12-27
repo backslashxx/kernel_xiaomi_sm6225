@@ -147,7 +147,7 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 	mutex_lock_guard(text_mutex_p);
 
 	uintptr_t cave_end;
-	int ret = pause_machine(hunt_entry_text_code_cave, (void *)&cave_end);
+	int ret = hunt_entry_text_code_cave((void *)&cave_end);
 	if (ret) {
 		pr_info("%s: no sizeable code cave found! ret: %d\n", __func__, ret);
 		return ret;
