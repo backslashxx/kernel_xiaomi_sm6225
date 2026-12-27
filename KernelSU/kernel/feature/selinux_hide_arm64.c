@@ -28,12 +28,24 @@ static struct page *ksu_fake_status_page __read_mostly;
 #define patch_arm64_branches_trampolined(callsite, symbol_addr, hook)	\
 	arm64_branch_patch_trampolined(callsite, __ksym_size(callsite), symbol_addr, (uintptr_t)hook, true)
 
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
+extern struct selinux_state selinux_state;
+#define ksu_selinux_kernel_status_page() selinux_kernel_status_page(&selinux_state)
+#else
+#define ksu_selinux_kernel_status_page() selinux_kernel_status_page()
+#endif
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
 struct page *sh_selinux_kernel_status_page(struct selinux_state *state)
 #else
 struct page *sh_selinux_kernel_status_page(void)
 #endif
 {
+	struct page *status = ksu_selinux_kernel_status_page();
+	if (!status)
+		return status;
+
 	if (unlikely(!ksu_selinux_hide_enabled))
 		goto orig_page;
 
@@ -51,12 +63,9 @@ struct page *sh_selinux_kernel_status_page(void)
 	return ksu_fake_status_page;
 
 orig_page:
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
-	return selinux_kernel_status_page(&selinux_state);
-#else
-	return selinux_kernel_status_page();
-#endif
+	return status;
 }
+#undef ksu_selinux_kernel_status_page
 
 static void patch_branch_sel_open_handle_status(void)
 {
@@ -95,8 +104,7 @@ static char *sh_simple_transaction_get(struct file *file, const char __user *buf
 
 	if (ino == SEL_CONTEXT && ksu_should_destroy_context(data, size, true)) {
 		pr_info_ratelimited("selinux_hide: simple_transaction_get: context: destroy: %s \n", data);
-		do_useless_alloc(size);
-		return ERR_PTR(-EINVAL);
+		replace_after_second_colon(data, size);
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(data, size, false)) {

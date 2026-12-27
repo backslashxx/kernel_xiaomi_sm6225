@@ -108,13 +108,13 @@
 #define KSU_CAN_USE_FGETPRIORITY
 #endif
 
-#include "downstream/slow_avc_audit_defs.h"
-#include "downstream/tiny_sulog.h"
-#include "downstream/toolkit.h"
-
 #ifdef CONFIG_KSU_HOSTSREDIRECT
 #include "downstream/ksu_hostsredirect.h"
 #endif
+
+#include "downstream/slow_avc_audit_defs.h"
+#include "downstream/tiny_sulog.h"
+#include "downstream/toolkit.h"
 
 // unity build
 #include "policy/allowlist.c"

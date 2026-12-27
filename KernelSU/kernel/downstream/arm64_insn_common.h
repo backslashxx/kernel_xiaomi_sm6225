@@ -55,11 +55,11 @@ static struct mutex *text_mutex_p = &text_mutex;
 static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 {
 	uintptr_t writable_page;
-	int ret = vmap_patch_rwpage_get(addr_in, &writable_page);
+	int ret = rwpage_get(addr_in, &writable_page);
 	if (ret)
 		return ret;
 
-	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
+	scope_exit(rwpage_put, (void *)writable_page);
 
 	uintptr_t addr = (uintptr_t)addr_in;
 	uintptr_t offset = addr & ~PAGE_MASK;
@@ -72,7 +72,7 @@ static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 	return ret;
 }
 
-// NOTE: caller must hold text_mutex and handle syncing
+// NOTE: caller must hold text_mutex
 static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 {
 	lockdep_assert_held(text_mutex_p);
@@ -81,11 +81,17 @@ static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 		return -EPERM;
 	}
 
+	might_sleep();
+
 	int res = 0;
 	for (int i = 0; i < cnt; i++) {
 		res = vmap_patch_u32_nosync(addrs[i], insns[i]);
-		if (res) break;
+		if (res)
+			return res;
+		__clear_cache_range(addrs[i], 4);
 	}
+
+	kick_all_cpus_sync();
 	return res;
 }
 
@@ -150,11 +156,11 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	}
 
 	uintptr_t writable_page;
-	int ret = vmap_patch_rwpage_get(addrs[0], &writable_page);
+	int ret = rwpage_get(addrs[0], &writable_page);
 	if (ret)
 		return ret;
 
-	scope_exit(vmap_patch_rwpage_put, (void *)writable_page);
+	scope_exit(rwpage_put, (void *)writable_page);
 	struct insn_write {
 		uintptr_t writable_p;
 		void **addrs;

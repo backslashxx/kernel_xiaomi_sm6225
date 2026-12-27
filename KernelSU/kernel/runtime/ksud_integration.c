@@ -544,7 +544,7 @@ static void vol_detector_event(struct input_handle *handle, unsigned int type, u
 
 	pr_info("volume_pressed_count: vol_up: %d vol_down: %d\n", vol_up_cnt, vol_down_cnt);
 
-	/*
+	/**
 	 * on upstream we call stop_input_hook() here but this is causing issues
 	 * #1. unregistering an input handler inside the input handler is a bad meme
 	 * #2. when I tried to defer unreg to a kthread, it also causes issues on some users? nfi.
@@ -592,10 +592,7 @@ err_free_handle:
 	return error;
 }
 
-static const struct input_device_id vol_detector_ids[] = { 
-	// we add key volume up so that
-	// 1. if you have broken volume down you get shit
-	// 2. we can make sure to trigger only ksu safemode, not android's safemode.
+static const struct input_device_id vol_detector_ids[] = {
 	{
 		.flags = INPUT_DEVICE_ID_MATCH_EVBIT | INPUT_DEVICE_ID_MATCH_KEYBIT,
 		.evbit = { BIT_MASK(EV_KEY) },

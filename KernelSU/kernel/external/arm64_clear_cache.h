@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-// Copied from LLVM compiler-rt:
+// Imported from LLVM compiler-rt:
 // https://github.com/llvm/llvm-project/blob/main/compiler-rt/lib/builtins/clear_cache.c
 #pragma once
 #if !defined(__aarch64__)

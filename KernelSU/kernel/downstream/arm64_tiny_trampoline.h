@@ -76,13 +76,13 @@ nodiscard static int hunt_entry_text_code_cave(void *cave_end)
 	uintptr_t entry_text_start_p = (uintptr_t)__entry_text_start;
 	uintptr_t entry_text_end_p = (uintptr_t)__entry_text_end;
 #elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-	uintptr_t entry_text_start_p = (uintptr_t)kallsyms_lookup_name("compat_sys_sigreturn_wrapper");
-	uintptr_t entry_text_end_p = (uintptr_t)kallsyms_lookup_name("compat_sys_call_table");
+	uintptr_t entry_text_start_p = kallsyms_lookup_name("compat_sys_sigreturn_wrapper");
+	uintptr_t entry_text_end_p = kallsyms_lookup_name("compat_sys_call_table");
 	if (!entry_text_start_p || !entry_text_end_p)
 		return -ENOENT;
 #else
-	uintptr_t entry_text_start_p = (uintptr_t)kallsyms_lookup_name("__entry_text_start");
-	uintptr_t entry_text_end_p = (uintptr_t)kallsyms_lookup_name("__entry_text_end");
+	uintptr_t entry_text_start_p = kallsyms_lookup_name("__entry_text_start");
+	uintptr_t entry_text_end_p = kallsyms_lookup_name("__entry_text_end");
 	if (!entry_text_start_p || !entry_text_end_p)
 		return -ENOENT;
 #endif
@@ -144,6 +144,8 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 		return -ENOENT;
 	}
 
+	mutex_lock_guard(text_mutex_p);
+
 	uintptr_t cave_end;
 	int ret = pause_machine(hunt_entry_text_code_cave, (void *)&cave_end);
 	if (ret) {
@@ -164,7 +166,7 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 	};
 
 	generate_trampoline(arr_insn, target);
-	ret = arm64_insn_patch_text(arr_addr, arr_insn, 4);
+	ret = arm64_insn_patch_text_nosync(arr_addr, arr_insn, 4);
 	if (ret) {
 		pr_info("%s: err: %d\n", __func__, ret);
 		return ret;

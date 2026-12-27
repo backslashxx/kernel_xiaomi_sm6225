@@ -8,7 +8,6 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-
 #ifndef __KSU_H_KERNEL_HELPERS
 #define __KSU_H_KERNEL_HELPERS
 

@@ -51,6 +51,7 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/errno.h>
+#include <linux/eventpoll.h>
 #include <linux/export.h>
 #include <linux/fdtable.h>
 #include <linux/file.h>
@@ -426,13 +427,6 @@ typedef unsigned __int128 uint128_t;
 #define reinterpret_func(fn_src, func)	((typeof(fn_src) __may_alias *)(void __may_alias *)(func))
 
 /**
- * last_element(array)
- * - return ptr to last element of an array
- */
-#define last_index(__arr)	(sizeof(__arr) / sizeof((__arr)[0]) - 1)
-#define last_element(arr)	(&(arr)[last_index(arr)])
-
-/**
  * string_array("str1", ...)
  * - returns a terminated string array
  */
@@ -478,7 +472,6 @@ static __always_inline void spin_unlock_byref(spinlock_t **lock) { spin_unlock(*
 // scoped allocations and basic stack offload.
 static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
 #define __scoped_kmalloc(size, flags)	__cleanup(kfree_byref) = kmalloc(size, flags)
-#define __offstack_flags(size, flags)	__scoped_kmalloc(size, flags)
 #define __offstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL)
 #define __zoffstack(size)		__scoped_kmalloc(size, GFP_KERNEL | __GFP_NOFAIL | __GFP_ZERO)
 
@@ -508,10 +501,10 @@ static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
  *
  * - no classes were harmed in the making of this.
  */
-#define DEFINE_SCOPE_EXIT_IMPL(name, type, fn)	\
-typedef type __se_type_##name;			\
+#define DEFINE_SCOPE_EXIT_IMPL(name, type_t, fn)\
+typedef type_t __se_type_##name;		\
 static __always_inline				\
-void __se_run_##name(type *ref)			\
+void __se_run_##name(type_t *ref)		\
 {						\
 	if (*ref)				\
 		fn(*ref);			\

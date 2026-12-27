@@ -280,6 +280,10 @@ static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *
 	if (unlikely(!ksu_fake_status_page))
 		goto orig_page;
 
+	struct page *status = ksu_selinux_kernel_status_page();
+	if (!status)
+		return -ENOMEM;
+
 	filp->private_data = ksu_fake_status_page;
 
 	pr_info("selinux_hide: sel_open_handle_status: served fake_page\n");
@@ -288,6 +292,7 @@ static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *
 orig_page:
 	return sel_open_handle_status_fn(inode, filp);
 }
+#undef ksu_selinux_kernel_status_page
 
 static void ksu_init_hook_sel_handle_status_ops_open()
 {

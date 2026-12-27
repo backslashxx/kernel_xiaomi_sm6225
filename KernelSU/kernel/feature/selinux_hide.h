@@ -37,7 +37,7 @@ static DEFINE_MUTEX(selinux_hide_list_mutex);
 
 static struct ksu_hide_buf *__percpu *ksu_selinux_hide_hazptr_slot __read_mostly = nullptr;
 
-static inline void ksu_selinux_hide_alloc_hazptr_slot(void)
+static void ksu_selinux_hide_alloc_hazptr_slot(void)
 {
 	ksu_selinux_hide_hazptr_slot = alloc_percpu(struct ksu_hide_buf *);
 
@@ -55,7 +55,7 @@ static inline void ksu_selinux_hide_alloc_hazptr_slot(void)
 }
 
 // NOTE: can ret null on uninitialized state
-static inline struct ksu_hide_buf *ksu_selinux_hide_get_buf(struct ksu_hide_buf **g_buf)
+static __always_inline struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **g_buf)
 {
 	// reader has to pin its own slot
 	preempt_disable();
@@ -72,7 +72,7 @@ check_buf:
 	return buf;
 }
 
-static inline void ksu_selinux_hide_put_buf(struct ksu_hide_buf **unused)
+static __always_inline void sh_put_buf(struct ksu_hide_buf **unused)
 {
 	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
 	__atomic_store_n(slot, nullptr, __ATOMIC_RELEASE);
@@ -80,7 +80,7 @@ static inline void ksu_selinux_hide_put_buf(struct ksu_hide_buf **unused)
 	preempt_enable();
 }
 
-static inline void ksu_selinux_hide_hazptr_free(struct ksu_hide_buf *old_ptr)
+static void sh_hazptr_free(struct ksu_hide_buf *old_ptr)
 {
 	if (!old_ptr)
 		return;
@@ -98,7 +98,7 @@ static inline void ksu_selinux_hide_hazptr_free(struct ksu_hide_buf *old_ptr)
 	kfree(old_ptr);
 }
 
-static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
+static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 {
 	if (!args || !args[0])
 		return;
@@ -143,7 +143,7 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 		sprintf(w_ptr, ":%s:", name);
 
 		struct ksu_hide_buf *old_ptr = __atomic_exchange_n(&ksu_hide_type_list, new_ptr, __ATOMIC_ACQ_REL);
-		ksu_selinux_hide_hazptr_free(old_ptr);
+		sh_hazptr_free(old_ptr);
 
 		pr_info("selinux_hide: tracking type: %s\n", w_ptr);
 
@@ -199,7 +199,7 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 		sprintf(w_ptr_tgt, ":%s:", tgt);
 
 		struct ksu_hide_buf *old_ptr = __atomic_exchange_n(&ksu_hide_rule_list, new_ptr, __ATOMIC_ACQ_REL);
-		ksu_selinux_hide_hazptr_free(old_ptr);
+		sh_hazptr_free(old_ptr);
 
 		pr_info("selinux_hide: tracking rule: %s %s\n", w_ptr_src, w_ptr_tgt);
 
@@ -221,7 +221,7 @@ static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_i
 		return false;
 
 { // scope++
-	struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
+	struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
 	if (unlikely(!type_buf))
 		goto check_rule;
 
@@ -255,7 +255,7 @@ check_rule:
 		return false;
 
 { // scope++
-	struct ksu_hide_buf *rule_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_rule_list);
+	struct ksu_hide_buf *rule_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_rule_list);
 	if (unlikely(!rule_buf))
 		return false;
 	
