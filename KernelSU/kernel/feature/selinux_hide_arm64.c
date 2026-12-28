@@ -100,7 +100,7 @@ asmlinkage char *sh_simple_transaction_get(struct file *file, const char __user 
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(data, size, false)) {
-		pr_info("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
+		pr_info_ratelimited("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
 		replace_after_second_colon(data, size);
 	}
 	return data;

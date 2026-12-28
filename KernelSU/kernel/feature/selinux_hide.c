@@ -148,7 +148,7 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
-		pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 		replace_after_second_colon(kbuf, len);
 		(void)copy_to_user(buf, kbuf, len);

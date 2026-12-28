@@ -210,7 +210,7 @@ static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 
 // NOTE: https://godbolt.org/z/v1oxq4jWv
 // ct code too much of a meme, we skip it
-static bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
+static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
 {
 	if (!str || !limit_in)
 		return false;
@@ -278,7 +278,7 @@ check_rule:
 	return false;
 }
 
-static void replace_after_second_colon(char *str, size_t bound)
+static __always_inline void replace_after_second_colon(char *str, size_t bound)
 {
 	if (!str)
 		return;
