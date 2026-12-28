@@ -128,6 +128,9 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	if (ino != SEL_CONTEXT && ino != SEL_ACCESS)
 		goto skip_destroy;
 
+	if (!current->mm)
+		goto skip_destroy;
+
 	// two cachelines
 	char kbuf[128];
 	size_t len = (size < 128) ? size : 127;
@@ -140,11 +143,15 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
 		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
+		replace_after_second_colon(kbuf, len);
+		(void)copy_to_user(buf, kbuf, len);
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
 		pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
+		replace_after_second_colon(kbuf, len);
+		(void)copy_to_user(buf, kbuf, len);
 	}
 
 	ssize_t ret = selinux_transaction_write_fn(file, buf, size, pos);
