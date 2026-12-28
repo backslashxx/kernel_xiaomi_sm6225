@@ -197,9 +197,19 @@ void apply_kernelsu_rules()
 out_unlock:
 	mutex_unlock(&selinux_state.policy_mutex);
 #else
-
 	mutex_lock_guard(&selinux_rules_mutex);
 	db = get_policydb();
+
+	/**
+	 * TODO:
+	 * it was actually planned to try doing sepolicy duplicate even 
+	 * before upstream did it, however, this is so shady as we cannot:
+	 * 1. deduce new size
+	 * 2. a small race window on policydb_read -> edit -> policydb_write
+	 * see:
+	 * https://github.com/tiann/KernelSU/commit/2bf6d88e922038
+	 * https://github.com/tiann/KernelSU/commit/88dc6ef010da76
+	 */
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
 	smp_mb();
