@@ -295,7 +295,6 @@ static __always_inline void replace_after_second_colon(char *str, size_t bound)
 	second[2] = second[1];
 }
 
-#if 0
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpragmas"
 #pragma GCC diagnostic ignored "-Walloca"
@@ -316,6 +315,5 @@ static noinline void do_useless_alloc(size_t sz)
 	memset_explicit(stack, s[1], n);
 }
 #pragma GCC diagnostic pop
-#endif // 0
 
 #endif
