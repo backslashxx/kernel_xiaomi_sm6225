@@ -30,7 +30,7 @@ static __always_inline bool should_hide_selinux(void);
 	arm64_branch_patch_trampolined(callsite, __ksym_size(callsite), symbol_addr, (uintptr_t)hook, true)
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
-static struct page *sh_selinux_kernel_status_page(struct selinux_state *state)
+asmlinkage struct page *sh_selinux_kernel_status_page(struct selinux_state *state)
 {
 	struct page *status = selinux_kernel_status_page(state);
 	if (!status)
@@ -47,7 +47,7 @@ static struct page *sh_selinux_kernel_status_page(struct selinux_state *state)
 	return ksu_fake_status_page;
 }
 #else
-static struct page *sh_selinux_kernel_status_page(void)
+asmlinkage struct page *sh_selinux_kernel_status_page(void)
 {
 	struct page *status = selinux_kernel_status_page();
 	if (!status)
@@ -81,7 +81,7 @@ hook_classic:
 	ksu_init_hook_sel_handle_status_ops_open();
 }
 
-static char *sh_simple_transaction_get(struct file *file, const char __user *buf, size_t size)
+asmlinkage char *sh_simple_transaction_get(struct file *file, const char __user *buf, size_t size)
 {
 	char *data = simple_transaction_get(file, buf, size);
 	if (IS_ERR(data))
@@ -109,7 +109,7 @@ static char *sh_simple_transaction_get(struct file *file, const char __user *buf
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
-static void sh_security_compute_av_user(struct selinux_state *state, u32 ssid, u32 tsid, u16 tclass, struct av_decision *avd)
+asmlinkage void sh_security_compute_av_user(struct selinux_state *state, u32 ssid, u32 tsid, u16 tclass, struct av_decision *avd)
 {
 	security_compute_av_user(state, ssid, tsid, tclass, avd);
 	if (!should_hide_selinux() || !avd)
@@ -117,7 +117,7 @@ static void sh_security_compute_av_user(struct selinux_state *state, u32 ssid, u
 	avd->seqno = 1;
 }
 #else
-static void sh_security_compute_av_user(u32 ssid, u32 tsid, u16 tclass, struct av_decision *avd)
+asmlinkage void sh_security_compute_av_user(u32 ssid, u32 tsid, u16 tclass, struct av_decision *avd)
 {
 	security_compute_av_user(ssid, tsid, tclass, avd);
 	if (!should_hide_selinux() || !avd)
@@ -179,7 +179,7 @@ static __always_inline int should_ret_einval(const char *scontext, u32 scontext_
 
 static void *security_context_to_sid_core_fn __read_mostly = nullptr;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
-static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
+__nocfi asmlinkage int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
 	int fret = should_ret_einval(scontext, scontext_len);
 	if (fret)
@@ -189,7 +189,7 @@ static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, 
 	return ret;
 }
 #else
-static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
+__nocfi asmlinkage int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
 	int fret = should_ret_einval(scontext, scontext_len);
 	if (fret)
@@ -201,7 +201,7 @@ static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 sco
 #endif
 
 #define SECURITY_CONTEXT_TO_SID_sstate	struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
-__overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
+__overloaded asmlinkage int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
 {
 	int fret = should_ret_einval(scontext, scontext_len);
 	if (fret)
@@ -213,7 +213,7 @@ __overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_ss
 }
 
 #define SECURITY_CONTEXT_TO_SID_gfp	const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
-__overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
+__overloaded asmlinkage int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
 {
 	int fret = should_ret_einval(scontext, scontext_len);
 	if (fret)
@@ -225,7 +225,7 @@ __overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_g
 }
 
 #define SECURITY_CONTEXT_TO_SID_legacy	const char *scontext, u32 scontext_len, u32 *sid
-__overloaded static int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
+__overloaded asmlinkage int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
 {
 	int fret = should_ret_einval(scontext, scontext_len);
 	if (fret)

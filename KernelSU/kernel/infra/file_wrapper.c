@@ -498,8 +498,7 @@ static struct file *ksu_anon_inode_create_getfile_compat(const char *name,
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0) && defined(MODULE)
-static bool use_default_offset __read_mostly = true;
-
+static bool selinux_blob_default_offset __read_mostly = true;
 static void test_selinux_blob_size(void)
 {
 	constexpr long compiled_sz = sizeof(struct lsm_blob_sizes);
@@ -515,9 +514,9 @@ static void test_selinux_blob_size(void)
 
 	pr_info("%s: compiled: %ld runtime: %ld \n", __func__, compiled_sz, runtime_sz);
 	if (runtime_sz != compiled_sz)
-		use_default_offset = false;
+		selinux_blob_default_offset = false;
 
-	pr_info("%s: use_default_offset: %d \n", __func__, use_default_offset);
+	pr_info("%s: selinux_blob_default_offset: %d \n", __func__, selinux_blob_default_offset);
 }
 
 static struct inode_security_struct *ksu_selinux_inode(const struct inode *inode)
@@ -525,7 +524,7 @@ static struct inode_security_struct *ksu_selinux_inode(const struct inode *inode
 	if (unlikely(!inode->i_security))
 		return nullptr;
 
-	if (use_default_offset)
+	if (selinux_blob_default_offset)
 		return inode->i_security + selinux_blob_sizes.lbs_inode;
 
 	// grab 4th int

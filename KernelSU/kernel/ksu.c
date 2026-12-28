@@ -16,7 +16,6 @@
 #ifndef CONFIG_KALLSYMS_ALL
 #error "LKM requires KALLSYMS_ALL!"
 #endif
-#define LSM_USES_BRANCH_LINK
 #endif // MODULE
 
 #include "kernel_includes.h"

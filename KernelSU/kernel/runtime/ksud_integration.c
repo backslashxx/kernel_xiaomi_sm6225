@@ -651,7 +651,7 @@ static int ksu_hook_watchdog(void *data)
 	}
 
 	if (!READ_ONCE(ksu_input_hook)) {
-		pr_info("watchdog: rest! %d\n", tries);
+		pr_info("watchdog: bite! %d\n", tries);
 		return 0;
 	}
 

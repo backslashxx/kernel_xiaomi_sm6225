@@ -242,13 +242,16 @@ static void set_selinux_ops()
 	extern unsigned int avc_cache_threshold;
 	
 	void *ops = nullptr;
-
-	// if user exports selinux_ops, we just go for it!
+#if 0
+#ifdef CONFIG_KALLSYMS_ALL
+	ops = (void *)kallsyms_lookup_name("selinux_ops");
+#else
 	extern struct security_operations selinux_ops __weak;
-	if (!!&selinux_ops) {
-		pr_info("LSM: exported selinux_ops: 0x%lx \n", (uintptr_t)&selinux_ops);
-		ops = (void *)&selinux_ops;
-	}
+	ops = (void *)&selinux_ops;
+#endif
+	if (ops)
+		pr_info("LSM: exported selinux_ops: 0x%lx \n", (uintptr_t)ops);
+#endif // 0
 
 #ifdef CONFIG_KEYS
 	extern struct key_user root_key_user;

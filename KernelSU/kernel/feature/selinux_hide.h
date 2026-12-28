@@ -55,7 +55,7 @@ static void ksu_selinux_hide_alloc_hazptr_slot(void)
 }
 
 // NOTE: can ret null on uninitialized state
-static __always_inline struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **g_buf)
+static struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **g_buf)
 {
 	// reader has to pin its own slot
 	preempt_disable();
@@ -72,7 +72,7 @@ check_buf:
 	return buf;
 }
 
-static __always_inline void sh_put_buf(struct ksu_hide_buf **unused)
+static void sh_put_buf(struct ksu_hide_buf **unused)
 {
 	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
 	__atomic_store_n(slot, nullptr, __ATOMIC_RELEASE);
@@ -208,12 +208,14 @@ static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 	return;
 }
 
-static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
+// NOTE: https://godbolt.org/z/v1oxq4jWv
+// ct code too much of a meme, we skip it
+static bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
 {
 	if (!str || !limit_in)
 		return false;
 
-	kick_all_cpus_sync();
+	// kick_all_cpus_sync();
 
 	// normalize input up to \0
 	size_t limit = strnlen(str, limit_in);
@@ -276,7 +278,7 @@ check_rule:
 	return false;
 }
 
-static __always_inline void replace_after_second_colon(char *str, size_t bound)
+static void replace_after_second_colon(char *str, size_t bound)
 {
 	if (!str)
 		return;
@@ -289,10 +291,8 @@ static __always_inline void replace_after_second_colon(char *str, size_t bound)
 	if (!second || !second[1] || !second[2])
 		return;
 
-	if (second[2] != '6')
-		second[2] = '6';
-	else
-		second[2] = '7';
+	second[1] = (second[1] == 'z') ? 'y' : 'z';
+	second[2] = second[1];
 }
 
 #pragma GCC diagnostic push

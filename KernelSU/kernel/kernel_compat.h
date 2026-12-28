@@ -481,6 +481,14 @@ static __always_inline struct file *anon_inode_getfile_unqual(const char *name,
 	return anon_inode_getfile(name, fops, priv, flags);
 }
 #define anon_inode_getfile	anon_inode_getfile_unqual
+
+static __always_inline int anon_inode_getfd_unqual(const char *name,
+				void *fops, void *priv, int flags)
+{
+	// unquals fops
+	return anon_inode_getfd(name, fops, priv, flags);
+}
+#define anon_inode_getfd	anon_inode_getfd_unqual
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
