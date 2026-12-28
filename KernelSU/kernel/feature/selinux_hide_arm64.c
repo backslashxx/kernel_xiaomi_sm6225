@@ -164,76 +164,81 @@ hook_classic:
 	ksu_init_hook_transaction_ops_write();
 }
 
-static __always_inline int should_ret_einval(const char *scontext, u32 scontext_len)
+static __always_inline char *get_scontext_copy(const char *scontext, u32 scontext_len)
 {
+	// everyone allocates memory.
+	char *scontext_copy = kstrndup(scontext, scontext_len + 1, GFP_KERNEL);
+	if (!scontext_copy)
+		return nullptr;
+
 	if (!should_hide_selinux())
-		return 0;
+		return scontext_copy;
 
-	if (!ksu_should_destroy_context((char *)scontext, scontext_len, true))
-		return 0;
+	if (!ksu_should_destroy_context(scontext, scontext_len, true))
+		return scontext_copy;
 
-	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, scontext);
-	do_useless_alloc(scontext_len);
-	return -EINVAL;
+	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, scontext_copy);
+	replace_after_second_colon(scontext_copy, scontext_len);
+	return scontext_copy;
 }
 
 static void *security_context_to_sid_core_fn __read_mostly = nullptr;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
 __nocfi asmlinkage int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
+	if (scontext_copy)
+		scontext = scontext_copy;
+	scope_exit(kfree, scontext_copy);
 
-	int ret = reinterpret_fptr(sh_security_context_to_sid_core, security_context_to_sid_core_fn)(state, scontext, scontext_len, sid, def_sid, gfp_flags, force);
-	return ret;
+	return reinterpret_fptr(sh_security_context_to_sid_core, security_context_to_sid_core_fn)(state, scontext, scontext_len, sid, def_sid, gfp_flags, force);
 }
 #else
 __nocfi asmlinkage int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
+	if (scontext_copy)
+		scontext = scontext_copy;
+	scope_exit(kfree, scontext_copy);
 
-	int ret = reinterpret_fptr(sh_security_context_to_sid_core, security_context_to_sid_core_fn)(scontext, scontext_len, sid, def_sid, gfp_flags, force);
-	return ret;
+	return reinterpret_fptr(sh_security_context_to_sid_core, security_context_to_sid_core_fn)(scontext, scontext_len, sid, def_sid, gfp_flags, force);
 }
 #endif
 
 #define SECURITY_CONTEXT_TO_SID_sstate	struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded asmlinkage int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
+	if (scontext_copy)
+		scontext = scontext_copy;
+	scope_exit(kfree, scontext_copy);
 
 	assume(!!&security_context_to_sid);
-	int ret = reinterpret_func(sh_security_context_to_sstate, security_context_to_sid)(state, scontext, scontext_len, sid, gfp);
-	return ret;
+	return reinterpret_func(sh_security_context_to_sstate, security_context_to_sid)(state, scontext, scontext_len, sid, gfp);
 }
 
 #define SECURITY_CONTEXT_TO_SID_gfp	const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded asmlinkage int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
+	if (scontext_copy)
+		scontext = scontext_copy;
+	scope_exit(kfree, scontext_copy);
 
 	assume(!!&security_context_to_sid);
-	int ret = reinterpret_func(sh_security_context_to_sid_gfp, security_context_to_sid)(scontext, scontext_len, sid, gfp);
-	return ret;
+	return reinterpret_func(sh_security_context_to_sid_gfp, security_context_to_sid)(scontext, scontext_len, sid, gfp);
 }
 
 #define SECURITY_CONTEXT_TO_SID_legacy	const char *scontext, u32 scontext_len, u32 *sid
 __overloaded asmlinkage int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
+	if (scontext_copy)
+		scontext = scontext_copy;
+	scope_exit(kfree, scontext_copy);
 
 	assume(!!&security_context_to_sid);
-	int ret = reinterpret_func(sh_security_context_to_sid_legacy, security_context_to_sid)(scontext, scontext_len, sid);
-	return ret;
+	return reinterpret_func(sh_security_context_to_sid_legacy, security_context_to_sid)(scontext, scontext_len, sid);
 }
 
 #define sh_security_context_to_sid_overloaded _Generic(					\
