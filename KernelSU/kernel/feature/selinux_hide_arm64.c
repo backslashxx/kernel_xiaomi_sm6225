@@ -164,42 +164,44 @@ hook_classic:
 	ksu_init_hook_transaction_ops_write();
 }
 
-static __always_inline char *get_scontext_copy(const char *scontext, u32 scontext_len)
+#define SCONTEXT_MAX_LEN 128
+static __always_inline void replace_scontext(char *scontext_copy, const char **scontext, u32 scontext_len)
 {
-	// everyone allocates memory.
-	char *scontext_copy = kstrndup(scontext, scontext_len + 1, GFP_KERNEL);
-	if (!scontext_copy)
-		return nullptr;
+	// everyone will copy
+	const size_t max_copy = SCONTEXT_MAX_LEN - 1;
+	const size_t sz = (scontext_len < max_copy) ? scontext_len : max_copy;
+	memcpy(scontext_copy, *scontext, sz);
+	scontext_copy[sz] = 0;
+
+	// we dont care on really huge stuff
+	if (scontext_len > max_copy)
+		return;
 
 	if (!should_hide_selinux())
-		return scontext_copy;
+		return;
 
-	if (!ksu_should_destroy_context(scontext, scontext_len, true))
-		return scontext_copy;
+	if (!ksu_should_destroy_context(*scontext, scontext_len, true))
+		return;
 
-	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, scontext_copy);
+	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, *scontext);
 	replace_after_second_colon(scontext_copy, scontext_len);
-	return scontext_copy;
+	*scontext = scontext_copy;
 }
 
 static void *security_context_to_sid_core_fn __read_mostly = nullptr;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
 __nocfi asmlinkage int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
-	if (scontext_copy)
-		scontext = scontext_copy;
-	scope_exit(kfree, scontext_copy);
+	char scontext_copy[SCONTEXT_MAX_LEN];
+	replace_scontext(scontext_copy, &scontext, scontext_len);
 
 	return reinterpret_fptr(sh_security_context_to_sid_core, security_context_to_sid_core_fn)(state, scontext, scontext_len, sid, def_sid, gfp_flags, force);
 }
 #else
 __nocfi asmlinkage int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
-	if (scontext_copy)
-		scontext = scontext_copy;
-	scope_exit(kfree, scontext_copy);
+	char scontext_copy[SCONTEXT_MAX_LEN];
+	replace_scontext(scontext_copy, &scontext, scontext_len);
 
 	return reinterpret_fptr(sh_security_context_to_sid_core, security_context_to_sid_core_fn)(scontext, scontext_len, sid, def_sid, gfp_flags, force);
 }
@@ -208,10 +210,8 @@ __nocfi asmlinkage int sh_security_context_to_sid_core(const char *scontext, u32
 #define SECURITY_CONTEXT_TO_SID_sstate	struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded asmlinkage int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
 {
-	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
-	if (scontext_copy)
-		scontext = scontext_copy;
-	scope_exit(kfree, scontext_copy);
+	char scontext_copy[SCONTEXT_MAX_LEN];
+	replace_scontext(scontext_copy, &scontext, scontext_len);
 
 	assume(!!&security_context_to_sid);
 	return reinterpret_func(sh_security_context_to_sstate, security_context_to_sid)(state, scontext, scontext_len, sid, gfp);
@@ -220,10 +220,8 @@ __overloaded asmlinkage int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SI
 #define SECURITY_CONTEXT_TO_SID_gfp	const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded asmlinkage int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
 {
-	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
-	if (scontext_copy)
-		scontext = scontext_copy;
-	scope_exit(kfree, scontext_copy);
+	char scontext_copy[SCONTEXT_MAX_LEN];
+	replace_scontext(scontext_copy, &scontext, scontext_len);
 
 	assume(!!&security_context_to_sid);
 	return reinterpret_func(sh_security_context_to_sid_gfp, security_context_to_sid)(scontext, scontext_len, sid, gfp);
@@ -232,14 +230,13 @@ __overloaded asmlinkage int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_S
 #define SECURITY_CONTEXT_TO_SID_legacy	const char *scontext, u32 scontext_len, u32 *sid
 __overloaded asmlinkage int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
 {
-	char *scontext_copy = get_scontext_copy(scontext, scontext_len);
-	if (scontext_copy)
-		scontext = scontext_copy;
-	scope_exit(kfree, scontext_copy);
+	char scontext_copy[SCONTEXT_MAX_LEN];
+	replace_scontext(scontext_copy, &scontext, scontext_len);
 
 	assume(!!&security_context_to_sid);
 	return reinterpret_func(sh_security_context_to_sid_legacy, security_context_to_sid)(scontext, scontext_len, sid);
 }
+#undef SCONTEXT_MAX_LEN
 
 #define sh_security_context_to_sid_overloaded _Generic(					\
 (security_context_to_sid),								\
