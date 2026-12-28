@@ -187,34 +187,29 @@ skip_destroy:
 #undef SEL_ACCESS
 }
 
-static void ksu_init_hook_transaction_ops_write()
+static void ksu_init_hook_transaction_ops_write(void)
 {
 	struct path path;
 	const char *selinux_context = "/sys/fs/selinux/context";
 
-	int error = kern_path(selinux_context, LOOKUP_FOLLOW, &path);
-	if (error) {
-		pr_info("selinux_hide: kern_path err: %d\n", error);
-		return;
+	scoped_with_init_fs() {
+		int error = kern_path(selinux_context, LOOKUP_FOLLOW, &path);
+		if (error) {
+			pr_info("selinux_hide: kern_path err: %d\n", error);
+			return;
+		}
 	}
 
 	pr_info("selinux_hide: kern_path %s ok!\n", selinux_context);
-
-	if (!path.dentry)
-		goto bail_out;
-
-	if (!d_inode(path.dentry))
+	if (!path.dentry || !d_inode(path.dentry))
 		goto bail_out;		
 
 	struct file_operations *fops = (struct file_operations *)d_inode(path.dentry)->i_fop;
-	if (!fops)
-		goto bail_out;
-
-	if (!fops->write)
+	if (!fops || !fops->write)
 		goto bail_out;
 
 	pr_info("selinux_hide: found transaction_ops->write at 0x%lx \n", (uintptr_t)fops->write);
-	selinux_transaction_write_fn = fops->write;
+	patch_ptr_slot_kick_cpu((void **)&selinux_transaction_write_fn, (void *)fops->write);
 
 	int ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_selinux_transaction_write);
 	pr_info("selinux_hide: transaction_ops->write hijack ret: %d\n", ret);
@@ -232,7 +227,7 @@ extern struct selinux_state selinux_state;
 #endif
 
 static struct page *ksu_fake_status_page __read_mostly = nullptr;
-static int ksu_prepare_fake_status_page()
+static int ksu_prepare_fake_status_page(void)
 {
 	struct page *real_page = ksu_selinux_kernel_status_page();
 	if (!real_page)
@@ -287,35 +282,29 @@ static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *
 }
 #undef ksu_selinux_kernel_status_page
 
-static void ksu_init_hook_sel_handle_status_ops_open()
+static void ksu_init_hook_sel_handle_status_ops_open(void)
 {
 	struct path path;
 	const char *selinux_status = "/sys/fs/selinux/status";
 
-	int error = kern_path(selinux_status, LOOKUP_FOLLOW, &path);
-	if (error) {
-		pr_info("selinux_hide: kern_path err: %d\n", error);
-		return;
+	scoped_with_init_fs() {
+		int error = kern_path(selinux_status, LOOKUP_FOLLOW, &path);
+		if (error) {
+			pr_info("selinux_hide: kern_path err: %d\n", error);
+			return;
+		}
 	}
-	
+
 	pr_info("selinux_hide: kern_path %s ok!\n", selinux_status);
-
-	if (!path.dentry)
-		goto bail_out;
-
-	if (!d_inode(path.dentry))
+	if (!path.dentry || !d_inode(path.dentry))
 		goto bail_out;	
 
 	struct file_operations *fops = (struct file_operations *)d_inode(path.dentry)->i_fop;
-	if (!fops)
-		goto bail_out;
-
-	if (!fops->open)
+	if (!fops || !fops->open)
 		goto bail_out;
 
 	pr_info("selinux_hide: found sel_handle_status_ops->open at 0x%lx\n", (uintptr_t)fops->open);
-
-	sel_open_handle_status_fn = fops->open;
+	patch_ptr_slot_kick_cpu((void **)&sel_open_handle_status_fn, (void *)fops->open);
 
 	int ret = patch_ro_slot((uintptr_t)&fops->open, (uintptr_t)ksu_sel_open_handle_status);
 	pr_info("selinux_hide: sel_handle_status_ops->open hijack ret: %d\n", ret);
@@ -357,8 +346,7 @@ page_ok:
 	ksu_init_hook_transaction_ops_write();
 #endif
 
-	// selinux_setprocattr hook init is on lsm.
-	
+	// selinux_setprocattr hook init is on lsm.	
 	// downstream/slow_avc_audit_defs.h
 	ksu_init_slow_avc_audit_hook();
 
