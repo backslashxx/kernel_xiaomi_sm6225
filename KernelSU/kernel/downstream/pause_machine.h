@@ -31,7 +31,7 @@
  * @slave_fn:	void (*)(void *), optional, executed on slave after master releases barrier
  * @slave_arg:	(void *) argument to slave_fn.
  *
- * Disables CPU hotplug to keep the number of CPUs stable, IPI calls a callback to other
+ * Disables CPU hotplug to keep the number of CPUs stable, executes a callback to other
  * online CPUs, and waits for entry confirmation before executing @master_fn.
  *
  * Slave CPUs spin waits at the barrier until master finishes master_fn. at release, it can
@@ -56,6 +56,7 @@
  * Changelog:
  *	- move out synchronization stuff dedicatedly (261214)
  *	- IPI (smp_call_function) -> migration (stop_one_cpu_nowait) (261228)
+ *	- ^ fixes deadlocks with spinlocks (spinlock held by interruptible slave issue)
  *
  * stop_machine at home:
  */
@@ -129,11 +130,11 @@ static int pause_machine(int (*master_fn)(void *), void *master_arg, void (*slav
 			continue;
 		stop_one_cpu_nowait(cpu, smp_hold_slaves, &ctx, &work[cpu]);
 	}
-	preempt_enable();
 
 	while (__atomic_load_n(&ctx.entered, __ATOMIC_ACQUIRE) != other_cpus)
 		cpu_relax();
 
+	preempt_enable();
 	int result = master_fn(master_arg);
 
 	__atomic_store_n(&ctx.release, sync_free, __ATOMIC_RELEASE);

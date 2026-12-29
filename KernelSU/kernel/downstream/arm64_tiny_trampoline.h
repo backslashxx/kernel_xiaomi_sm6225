@@ -133,7 +133,7 @@ bail:;
 	return 0;
 }
 
-static int create_landing_pad_kernel_core(uintptr_t *input)
+static int create_landing_pad_kernel_core(void *input)
 {
 	uintptr_t *target_p = input;
 	const uintptr_t target = *target_p;
@@ -143,8 +143,6 @@ static int create_landing_pad_kernel_core(uintptr_t *input)
 		pr_info("%s: target unreachable!\n", __func__);
 		return -ENOENT;
 	}
-
-	mutex_lock_guard(text_mutex_p);
 
 	uintptr_t cave_end;
 	int ret = hunt_entry_text_code_cave((void *)&cave_end);
@@ -183,16 +181,20 @@ static DEFINE_MUTEX(trampoline_routine_mutex);
 
 nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 {
-	uintptr_t target_copy = target;
+	volatile uintptr_t buf = target;
 	if (!target)
 		return 0x0;
 
+	mutex_lock_guard(text_mutex_p);
 	mutex_lock_guard(&trampoline_routine_mutex);
-	int res = create_landing_pad_kernel_core(&target_copy);
+
+	// whole code cave scan and patching routine will be done on a single cpu.
+	// buf contains trampoline_start on success, slave callback will flush caches
+	int res = pause_machine(create_landing_pad_kernel_core, (void *)&buf, flush_caches_byref, (void *)&buf);
 	if (res)
 		return 0x0;
 
-	return target_copy;
+	return buf;
 }
 
 #define NOP_COUNT 32
