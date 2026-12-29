@@ -222,16 +222,17 @@ static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_i
 	if (!limit) // null first char?!
 		return false;
 
+	const char *space = strnchr(str, limit, ' ');
+
 { // scope++
 	struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
 	if (unlikely(!type_buf))
 		goto check_rule;
 
 	size_t test_limit = limit;
-	const char *space = strnchr(str, limit, ' ');
 	if (space) {
 		test_limit = space - str;
-		const char *space2 = strnchr(space + 1, limit, ' ');
+		const char *space2 = strnchr(space + 1, limit - (space - str) - 1, ' ');
 		if (space2)
 			test_limit = space2 - str;
 	}
@@ -252,7 +253,7 @@ check_rule:
 		return false;
 
 	// double strstr
-	const char *str2 = strnchr(str, limit, ' ');
+	const char *str2 = space;
 	if (!str2)
 		return false;
 
@@ -269,7 +270,7 @@ check_rule:
 		const char *tgt_rule = src_rule + src_sz;
 		size_t tgt_sz = strlen(tgt_rule) + 1;
 
-		if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str)))
+		if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str) - 1))
 			return true;
 
 		offset = offset + src_sz + tgt_sz;
