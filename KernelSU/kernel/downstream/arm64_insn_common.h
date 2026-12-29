@@ -143,7 +143,8 @@ static int write_single_insn(void *data)
 
 static void flush_caches(void *p)
 {
-	__clear_cache_range(p, PAGE_SIZE);
+	uintptr_t page = (uintptr_t)p & PAGE_MASK;
+	__clear_cache_range((void *)page, PAGE_SIZE);
 }
 
 static void flush_caches_byref(void *pptr)
@@ -158,6 +159,7 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 		return ret;
 
 	mutex_lock_guard(text_mutex_p);
+	uintptr_t page = (uintptr_t)addrs[0] & PAGE_MASK;
 	if (cnt > 1)
 		goto multi_insn;
 
@@ -172,12 +174,11 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 		.insn = insns[0]
 	};
 
-	ret = pause_machine(write_single_insn, &arg, flush_caches, addrs[0]);
+	ret = pause_machine(write_single_insn, &arg, flush_caches, (void *)page);
 	kick_all_cpus_sync();
 	return ret;
 
 multi_insn:; // only allows multi-insn patching that are in same page!
-	uintptr_t page = (uintptr_t)addrs[0] & PAGE_MASK;
 	for (int i = 0; i < cnt; i++) {
 		uintptr_t addr = (uintptr_t)addrs[i];
 		if ((addr & PAGE_MASK) != page) {

@@ -194,6 +194,7 @@ nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 	if (res)
 		return 0x0;
 
+	kick_all_cpus_sync();
 	return buf;
 }
 
