@@ -158,7 +158,7 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	if (cnt <= 0 || !addrs[0])
 		return ret;
 
-	mutex_lock_guard(text_mutex_p);
+	lock_guard(mutex, text_mutex_p);
 	uintptr_t page = (uintptr_t)addrs[0] & PAGE_MASK;
 	if (cnt > 1)
 		goto multi_insn;

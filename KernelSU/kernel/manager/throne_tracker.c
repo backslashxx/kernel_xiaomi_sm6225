@@ -418,7 +418,7 @@ start_tt:
 
 static int throne_tracker_thread(void *data)
 {
-	mutex_lock_guard(&throne_tracker_mutex);
+	lock_guard(mutex, &throne_tracker_mutex);
 
 	// lessen that window where user opens manager right away, yet its not crowned
 	int old_nice = task_nice(current);
@@ -446,7 +446,7 @@ void track_throne(bool prune_only)
 	goto *label;
 
 first_run:
-	mutex_lock_scope(&throne_tracker_mutex)
+	lock_scope(mutex, &throne_tracker_mutex)
 		throne_tracker_fn(prune_only);
 
 	label = &&threaded;

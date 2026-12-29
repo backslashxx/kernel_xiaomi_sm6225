@@ -93,7 +93,7 @@ static int smp_hold_slaves(void *data)
 static int pause_machine(int (*master_fn)(void *), void *master_arg, void (*slave_fn)(void *), void *slave_arg)
 {
 	might_sleep();
-	mutex_lock_guard(&pause_machine_mutex);
+	lock_guard(mutex, &pause_machine_mutex);
 
 	cpu_hotplug_disable();
 	barrier();

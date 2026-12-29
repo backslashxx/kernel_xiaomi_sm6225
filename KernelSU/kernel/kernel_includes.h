@@ -401,6 +401,12 @@ typedef unsigned __int128 uint128_t;
 #endif
 
 /**
+ * string_array("str1", ...)
+ * - returns a terminated string array
+ */
+#define string_array(...) ((const char *[]){ __VA_ARGS__, nullptr })
+
+/**
  * __may_alias to workaround "optimizations" even on -fno-strict-aliasing
  */
 #define __may_alias __attribute__((__may_alias__))
@@ -426,12 +432,6 @@ typedef unsigned __int128 uint128_t;
 #define reinterpret_func(fn_src, func)	((typeof(fn_src) __may_alias *)(void __may_alias *)(func))
 
 /**
- * string_array("str1", ...)
- * - returns a terminated string array
- */
-#define string_array(...) ((const char *[]){ __VA_ARGS__, nullptr })
-
-/**
  * __attribute__((__cleanup__(fn)))
  * RAII at home. Do NOT tell C++ people about this.
  *
@@ -448,26 +448,10 @@ typedef unsigned __int128 uint128_t;
 
 /**
  * guarded/scoped resources
- * - something like guard(_name) on linux kernel
- * - OR https://en.cppreference.com/cpp/thread/lock_guard
  *
  * however we are NOT gonna import the whole CLASS family
  * so every guarded resource we plan to use will have to be handled here manually.
  */
-// scoped lock, mutex
-static __always_inline void mutex_unlock_byref(struct mutex **m) { mutex_unlock(*m); }
-#define mutex_lock_scope_impl(lock, __mtx, __cond)	\
-					for (struct mutex *__mtx __cleanup(mutex_unlock_byref) = (mutex_lock(lock), (lock)), \
-						*__cond = __mtx; !!__cond; __cond = nullptr)
-#define mutex_lock_scope(lock)		mutex_lock_scope_impl(lock, __rnd_dummy_var, __rnd_dummy_var)
-#define mutex_unlock_deferred(lock)	struct mutex *__rnd_dummy_var __cleanup(mutex_unlock_byref) = (lock)
-#define mutex_lock_guard(lock)		mutex_lock(lock); mutex_unlock_deferred(lock)
-
-// scoped lock, spinlock
-static __always_inline void spin_unlock_byref(spinlock_t **lock) { spin_unlock(*lock); }
-#define spin_unlock_deferred(lock)	spinlock_t *__rnd_dummy_var __cleanup(spin_unlock_byref) = (lock)
-#define spin_lock_guard(lock)		spin_lock(lock); spin_unlock_deferred(lock)
-
 // scoped allocations and basic stack offload.
 static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
 #define __scoped_kmalloc(size, flags)	__cleanup(kfree_byref) = kmalloc(size, flags)
@@ -516,6 +500,52 @@ DEFINE_SCOPE_EXIT(kfree, void *);
 #define scope_exit_va(name, res, id, ...)	scope_exit_impl(name, res, id)
 #define scope_exit(name, res, ...)		scope_exit_va(name, res, ##__VA_ARGS__, __rnd_dummy_var)
 #define scope_exit_cancel(id)			((id) = nullptr)
+
+/**
+ * lock_guard / lock_scope 
+ * - for scoping locks.
+ * - something like guard(_name) on linux kernel
+ * - OR https://en.cppreference.com/cpp/thread/lock_guard
+ *
+ * Usage:
+ * lock_scope(mutex, &my_mutex) {
+ * 	critical_stuff;
+ * }
+ * - scope is locked
+ *
+ * int func(void *p) {
+ * 	lock_guard(mutex, &my_mutex);
+ * 	critical_stuff;
+ *	return p;
+ * }
+ * - whole function is locked
+ *
+ * - mutex added below
+ */
+#define DEFINE_SCOPED_LOCK(name, lock_t, lock_fn, unlock_fn)	\
+typedef lock_t __sl_type_##name;				\
+static __always_inline						\
+void __sl_unlock_##name(__sl_type_##name *ref)			\
+{								\
+	if (*ref)						\
+		unlock_fn(*ref);				\
+}								\
+static __always_inline						\
+__sl_type_##name __sl_lock_##name(__sl_type_##name lock)	\
+{								\
+	lock_fn(lock);						\
+	return lock;	/* return lock for for __cleanup */	\
+}
+#define lock_scope_impl(name, ptr, __lock, __cond)	\
+	for (__sl_type_##name __lock __cleanup(__sl_unlock_##name) = __sl_lock_##name(ptr),	\
+		__cond = (__sl_type_##name)1; __cond; __cond = nullptr)
+#define lock_guard_impl(name, ptr, __id)		\
+	__sl_type_##name __id __cleanup(__sl_unlock_##name) = __sl_lock_##name(ptr)
+
+// DEFINE_SCOPED_LOCK(spinlock, spinlock_t *, spin_lock, spin_unlock);
+DEFINE_SCOPED_LOCK(mutex, struct mutex *, mutex_lock, mutex_unlock);
+#define lock_scope(name, ptr)	lock_scope_impl(name, ptr, __rnd_dummy_var, __rnd_dummy_var)
+#define lock_guard(name, ptr)	lock_guard_impl(name, ptr, __rnd_dummy_var)
 
 /**
  * scope_once

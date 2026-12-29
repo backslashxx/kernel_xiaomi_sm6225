@@ -197,7 +197,7 @@ void apply_kernelsu_rules()
 out_unlock:
 	mutex_unlock(&selinux_state.policy_mutex);
 #else
-	mutex_lock_guard(&selinux_rules_mutex);
+	lock_guard(mutex, &selinux_rules_mutex);
 	db = get_policydb();
 
 	/**
@@ -657,7 +657,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	u8 *payload;
 	int success_cmd_count = 0;
 
-	mutex_lock_guard(&selinux_rules_mutex);
+	lock_guard(mutex, &selinux_rules_mutex);
 	if (!user_data || !data_len)
     		return -EINVAL;
 

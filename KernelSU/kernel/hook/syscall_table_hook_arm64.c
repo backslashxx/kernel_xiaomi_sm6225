@@ -346,7 +346,7 @@ static DEFINE_MUTEX(sucompat_toggle_mutex);
 
 static void syscall_table_sucompat_enable()
 {
-	mutex_lock_guard(&sucompat_toggle_mutex);
+	lock_guard(mutex, &sucompat_toggle_mutex);
 
 	replace_syscall((void *)&aarch64_execve, __AARCH64_execve, (void *)hook_aarch64_execve, native_sct);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0) || defined(__NR_execveat)
@@ -368,7 +368,7 @@ static void syscall_table_sucompat_enable()
 
 static void syscall_table_sucompat_disable()
 {
-	mutex_lock_guard(&sucompat_toggle_mutex);
+	lock_guard(mutex, &sucompat_toggle_mutex);
 
 	restore_syscall((void *)&aarch64_execve, __AARCH64_execve, (void *)hook_aarch64_execve, native_sct);
 	restore_syscall((void *)&aarch64_execveat, __AARCH64_execveat, (void *)hook_aarch64_execveat, native_sct);

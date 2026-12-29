@@ -109,7 +109,7 @@ static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 	if (!args || !args[0])
 		return;
 
-	mutex_lock_guard(&selinux_hide_list_mutex);
+	lock_guard(mutex, &selinux_hide_list_mutex);
 
 	int argc = sepol_expected_argc(cmd);
 

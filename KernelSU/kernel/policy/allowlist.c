@@ -467,7 +467,7 @@ static int persistent_allow_list_pre(void *data)
 	 * we just let other threads stall.
 	 * 'mutex-trylock-fail-then-return' is detrimental here
 	 */
-	mutex_lock_guard(&ksu_uid_policy_mutex);
+	lock_guard(mutex, &ksu_uid_policy_mutex);
 	pr_info("save_allow_list: %s / %d init!\n", current->comm, current->pid);
 	scoped_with_init_fs()
 		do_persistent_allow_list();

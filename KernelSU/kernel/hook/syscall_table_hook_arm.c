@@ -219,7 +219,7 @@ static DEFINE_MUTEX(sucompat_toggle_mutex);
 
 static void syscall_table_sucompat_enable()
 {
-	mutex_lock_guard(&sucompat_toggle_mutex);
+	lock_guard(mutex, &sucompat_toggle_mutex);
 
 	replace_syscall((void *)&armeabi_execve, __ARMEABI_execve, (void *)hook_armeabi_execve, native_sct);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 7, 0)
@@ -231,7 +231,7 @@ static void syscall_table_sucompat_enable()
 
 static void syscall_table_sucompat_disable()
 {
-	mutex_lock_guard(&sucompat_toggle_mutex);
+	lock_guard(mutex, &sucompat_toggle_mutex);
 
 	restore_syscall((void *)&armeabi_execve, __ARMEABI_execve, (void *)hook_armeabi_execve, native_sct);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 7, 0)

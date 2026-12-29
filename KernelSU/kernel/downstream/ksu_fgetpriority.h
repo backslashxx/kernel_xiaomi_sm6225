@@ -125,7 +125,7 @@ static __always_inline bool getpriority_should_swap(uid_t who)
 }
 
 static void *find_user_fn __read_mostly = nullptr;
-static __nocfi struct user_struct *fgetpriority_find_user(kuid_t uid)
+__nocfi asmlinkage struct user_struct *fgetpriority_find_user(kuid_t uid)
 {
 	uid_t invalid = -1;
 	if (getpriority_should_swap(reinterpret_as(uid_t, uid)))

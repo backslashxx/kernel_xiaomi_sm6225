@@ -185,8 +185,8 @@ nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 	if (!target)
 		return 0x0;
 
-	mutex_lock_guard(text_mutex_p);
-	mutex_lock_guard(&trampoline_routine_mutex);
+	lock_guard(mutex, text_mutex_p);
+	lock_guard(mutex, &trampoline_routine_mutex);
 
 	// whole code cave scan and patching routine will be done on a single cpu.
 	// buf contains trampoline_start on success, slave callback will flush caches
@@ -222,7 +222,7 @@ nodiscard static uintptr_t create_landing_pad_local(uintptr_t target)
 	if (!target)
 		return 0x0;
 
-	mutex_lock_guard(&trampoline_routine_mutex);
+	lock_guard(mutex, &trampoline_routine_mutex);
 	might_sleep();
 
 	if (arm64_nop_bank_curr >= arm64_nop_bank_max) {
