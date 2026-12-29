@@ -167,17 +167,17 @@ hook_classic:
 #define SCONTEXT_MAX_LEN 64
 static __always_inline int replace_scontext(char *scontext_copy, const char **scontext, u32 scontext_len)
 {
-	// everyone will copy
 	if (!should_hide_selinux())
 		return 0;
 
+	// everyone will copy
+	ssize_t res = strscpy(scontext_copy, *scontext, SCONTEXT_MAX_LEN);
 	if (!ksu_should_destroy_context(*scontext, scontext_len, true))
 		return 0;
 
 	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, *scontext);
-
-	// we dont care on really huge stuff
-	if (strscpy(scontext_copy, *scontext, SCONTEXT_MAX_LEN) <= 0) {
+	if (res <= 0) {
+		// we dont care on really huge stuff
 		do_useless_alloc(scontext_len);
 		return -EINVAL;
 	}
