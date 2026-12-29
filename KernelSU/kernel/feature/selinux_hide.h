@@ -317,9 +317,12 @@ static noinline void do_useless_alloc(size_t sz)
 	if (sz > 256)
 		sz = 256;
 
-	char *heap __zoffstack(sz * 4 + n);
-	memset_explicit(heap, s[0], sz * 4 + n);
+	char *heap = kmalloc(sz * 4 + n, GFP_KERNEL);
 	memset_explicit(stack, s[1], n);
+	if (!heap)
+		return;
+	memset_explicit(heap, s[0], sz * 4 + n);
+	kfree(heap);
 }
 #pragma GCC diagnostic pop
 
