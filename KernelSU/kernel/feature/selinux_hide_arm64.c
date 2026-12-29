@@ -170,14 +170,18 @@ static __always_inline int replace_scontext(char *scontext_copy, const char **sc
 	if (!should_hide_selinux())
 		return 0;
 
-	// everyone will copy
-	ssize_t res = strscpy(scontext_copy, *scontext, SCONTEXT_MAX_LEN);
+	// strscpy feels nice on here, but compat version is per-byte.
+	const size_t max_copy = SCONTEXT_MAX_LEN - 1;
+	const size_t sz = (scontext_len < max_copy) ? scontext_len : max_copy;
+	memcpy(scontext_copy, *scontext, sz);
+	scontext_copy[sz] = 0;
+	barrier();
+
 	if (!ksu_should_destroy_context(*scontext, scontext_len, true))
 		return 0;
 
 	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, *scontext);
-	if (res <= 0) {
-		// we dont care on really huge stuff
+	if (scontext_len > max_copy) {
 		do_useless_alloc(scontext_len);
 		return -EINVAL;
 	}
