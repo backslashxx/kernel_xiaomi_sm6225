@@ -168,11 +168,6 @@ hook_classic:
 static __always_inline int replace_scontext(char *scontext_copy, const char **scontext, u32 scontext_len)
 {
 	// everyone will copy
-	const size_t max_copy = SCONTEXT_MAX_LEN - 1;
-	const size_t sz = (scontext_len < max_copy) ? scontext_len : max_copy;
-	memcpy(scontext_copy, *scontext, sz);
-	scontext_copy[sz] = 0;
-
 	if (!should_hide_selinux())
 		return 0;
 
@@ -182,7 +177,7 @@ static __always_inline int replace_scontext(char *scontext_copy, const char **sc
 	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, *scontext);
 
 	// we dont care on really huge stuff
-	if (scontext_len > max_copy) {
+	if (strscpy(scontext_copy, *scontext, SCONTEXT_MAX_LEN) <= 0) {
 		do_useless_alloc(scontext_len);
 		return -EINVAL;
 	}

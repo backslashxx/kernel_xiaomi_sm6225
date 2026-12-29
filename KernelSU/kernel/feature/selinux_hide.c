@@ -52,10 +52,7 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!should_hide_selinux())
 		return 0;
 
-	if (!size)
-		return 0;
-
-	if (!name)
+	if (!size || !name)
 		return 0;
 
 	constexpr char c[] = "current";
@@ -79,10 +76,7 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, const void
 	if (!should_hide_selinux())
 		return 0;
 
-	if (!size)
-		return 0;
-
-	if (!name)
+	if (!size|| !name)
 		return 0;
 
 //	pr_info("%s: name: %s value: %s sz: %u \n", __func__, name, (char *)value, size);
@@ -220,7 +214,6 @@ bail_out:
 
 // sel_open_handle_status hijack
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
-extern struct selinux_state selinux_state;
 #define ksu_selinux_kernel_status_page() selinux_kernel_status_page(&selinux_state)
 #else
 #define ksu_selinux_kernel_status_page() selinux_kernel_status_page()
