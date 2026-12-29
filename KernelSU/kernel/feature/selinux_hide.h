@@ -55,7 +55,7 @@ static void ksu_selinux_hide_alloc_hazptr_slot(void)
 }
 
 // NOTE: can ret null on uninitialized state
-static struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **g_buf)
+static struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **buf_p)
 {
 	// reader has to pin its own slot
 	preempt_disable();
@@ -63,10 +63,16 @@ static struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **g_buf)
 	struct ksu_hide_buf *buf;
 
 check_buf:
-	buf = __atomic_load_n(g_buf, __ATOMIC_ACQUIRE);
+	buf = __atomic_load_n(buf_p, __ATOMIC_ACQUIRE);
 	__atomic_store_n(slot, buf, __ATOMIC_RELEASE);
 
-	if (buf != __atomic_load_n(g_buf, __ATOMIC_SEQ_CST))
+	/**
+	 * yeah it has to be acquire here
+	 * 1. check contents of buf_p (acq)
+	 * 2. publish hazard on slot (rel)
+	 * 3. check if buf_p still contains buf (acq)
+	 */
+	if (buf != __atomic_load_n(buf_p, __ATOMIC_ACQUIRE))
 		goto check_buf;
 
 	return buf;
