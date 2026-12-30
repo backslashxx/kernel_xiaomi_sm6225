@@ -468,9 +468,9 @@ static struct file *ksu_anon_inode_create_getfile_compat(const char *name,
 	// extern struct dentry *__d_alloc(struct super_block *, const struct qstr *);
 	// struct dentry *dentry = __d_alloc(inode->i_sb, nullptr);
 
-	struct qstr qname = { 0 }; qname.name = ""; // missing QSTR_INIT workaround
+	const struct qstr this = { .name = name, .len = strlen(name), .hash = 0 };
 	extern struct dentry *d_alloc_pseudo(struct super_block *, const struct qstr *);
-	struct dentry *dentry = d_alloc_pseudo(inode->i_sb, &qname);
+	struct dentry *dentry = d_alloc_pseudo(inode->i_sb, &this);
 	if (!dentry) {
 		iput(inode);
 		fput(file);
@@ -482,6 +482,7 @@ static struct file *ksu_anon_inode_create_getfile_compat(const char *name,
 	 * we create this private inode + pseudo dentry with cleared S_PRIVATE
 	 * so other mutations stay isolated to this inode.
 	 * see: anon_inode_make_secure_inode, anon_inode_mkinode
+	 * ref: https://github.com/torvalds/linux/commit/e7e832ce6f
 	 */
 	inode->i_ino = get_next_ino();
 	inode->i_flags = inode->i_flags & ~S_PRIVATE; // ^^
