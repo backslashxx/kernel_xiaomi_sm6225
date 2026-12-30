@@ -194,10 +194,10 @@ static int ksyscall_execve_ksud(const char *fn_name, void ***u_argv, void ***u_e
 	if (!current->mm)
 		return -EPERM;
 
-	if (!is_path_existing("/data/adb/ksud"))
+	if (!is_path_existing(KSUD_PATH))
 		return -ENOENT;
 
-	struct file *file = filp_open("/data/adb/ksud", O_RDONLY, 0);
+	struct file *file = filp_open(KSUD_PATH, O_RDONLY, 0);
 	if (IS_ERR(file))
 		return PTR_ERR(file);
 
@@ -412,6 +412,17 @@ static __always_inline bool is_kernel_filename_su(const char **filename)
 
 static __always_inline void ksu_sucompat_kernel_execve(int *restrict fd, void **restrict filename_ptr, void *restrict argv, void *restrict envp, int *restrict flags, const char *function_name)
 {
+	/**
+	 * android so far only uses execveat as fancy execve
+	 * and we really cannot handle custom fd sucompat
+	 * its not like you can openat /system/bin/su :^)
+	 */
+	if (!!fd && fd != (int *)AT_FDCWD && *fd != AT_FDCWD)
+		return;
+
+	if (!!flags && !!*flags)
+		return;
+
 	// compat and native are unionized
 	struct user_arg_ptr *k_argv = (struct user_arg_ptr *)argv;
 	struct user_arg_ptr *k_envp = (struct user_arg_ptr *)envp;
@@ -424,12 +435,6 @@ static __always_inline void ksu_sucompat_kernel_execve(int *restrict fd, void **
 #endif // we defer hooking on branch link it should be caught by sys_execve first
 
 	if (!is_su_allowed((const void **)filename_ptr))
-		return;
-
-	if (!!fd && fd != (int *)AT_FDCWD && *fd != AT_FDCWD)
-		return;
-
-	if (!!flags && !!*flags)
 		return;
 
 	ksu_sulog_emit_sucompat_pre(*filename_ptr, nullptr, u_argv);
@@ -480,7 +485,8 @@ __sucompat_handler int ksu_handle_execveat(int *fd, struct filename **filename_p
 // take note: char *filename, for do_execve_common on < 3.14
 __sucompat_handler int ksu_legacy_execve_sucompat(const char **filename_ptr, void *argv, void *envp)
 {
-	ksu_sucompat_kernel_execve((int *)AT_FDCWD, (void **)filename_ptr, argv, envp, nullptr, "do_execve_common");
+	int fd = AT_FDCWD, flags = 0;
+	ksu_sucompat_kernel_execve(&fd, (void **)filename_ptr, argv, envp, &flags, "do_execve_common");
 	return 0;
 }
 
