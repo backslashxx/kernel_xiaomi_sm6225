@@ -104,6 +104,7 @@
 #include <linux/stddef.h>
 #include <linux/stop_machine.h>
 #include <linux/string.h>
+#include <linux/stringify.h>
 #include <linux/syscalls.h>
 #include <linux/thread_info.h>
 #include <linux/types.h>
@@ -311,7 +312,7 @@ typedef typeof(nullptr) nullptr_t;
 #if __has_feature(c_countof) || __has_extension(c_countof)
 #define countof(a) _Countof(a)
 #else
-#define countof(a) (sizeof(a) / sizeof(a[0]))
+#define countof(a) ARRAY_SIZE(a)
 #endif
 
 /**

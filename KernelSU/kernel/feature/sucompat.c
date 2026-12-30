@@ -335,7 +335,7 @@ static __always_inline void ksu_sucompat_user_execve(const char __user **filenam
 		pr_info("su_compat: %s su->/data/adb/ksud!%s\n", syscall_name, (is_compat_task()) ? " [compat]" : "" );
 		*filename_user = ksud_user_path();
 		ksu_install_su_fd(); // ksu#3679
-		return;		
+		return;
 	}
 
 	// absolute failure path

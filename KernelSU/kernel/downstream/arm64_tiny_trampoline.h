@@ -199,22 +199,19 @@ nodiscard static uintptr_t create_landing_pad_kernel(uintptr_t target)
 }
 
 #define NOP_COUNT 32
-#define __tt_stringify2(x) #x
-#define __tt_stringify(x) __tt_stringify2(x)
 asm(
 ".text						\n"
 ".p2align 4					\n" // aligned to 2^4, trampoline is 16 bytes
 ".global arm64_nop_bank				\n"
 "arm64_nop_bank:				\n"
-	".rept "__tt_stringify(NOP_COUNT)"	\n"
+	".rept "__stringify(NOP_COUNT)"		\n"
 	"nop					\n"
 	".endr					\n"
 );
-#undef __tt_stringify
-#undef __tt_stringify2
 extern uint128_t arm64_nop_bank[];
 constexpr unsigned int arm64_nop_bank_max = NOP_COUNT / 4; // 4 nops per trampoline
 static unsigned int arm64_nop_bank_curr = 0;
+#undef NOP_COUNT
 
 // tiny bump allocator, locally owned nops
 nodiscard static uintptr_t create_landing_pad_local(uintptr_t target)
