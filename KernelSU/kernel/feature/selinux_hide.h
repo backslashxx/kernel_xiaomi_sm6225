@@ -10,6 +10,7 @@
  */
 
 // selinux_hide's list, hand-rolled hazard pointers via C11 atomics
+// ref: https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html
 
 #ifndef __KSU_H_SELINUX_HIDE
 #define __KSU_H_SELINUX_HIDE
@@ -70,8 +71,11 @@ check_buf:
 	 * yeah it has to be acquire here
 	 * 1. check contents of buf_p (acq)
 	 * 2. publish hazard on slot (rel)
-	 * 3. check if buf_p still contains buf (acq)
+	 * 3. full memory barrier as per hazptr_acquire.
+	 * 4. check if buf_p still contains buf (acq)
+	 * ref: https://lore.kernel.org/lkml/f63560c3-e1bc-4c66-a72d-307ff386fe77@paulmck-laptop/
 	 */
+	smp_mb(); // __atomic_thread_fence(__ATOMIC_SEQ_CST);
 	if (buf != __atomic_load_n(buf_p, __ATOMIC_ACQUIRE))
 		goto check_buf;
 
