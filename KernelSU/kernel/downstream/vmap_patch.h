@@ -47,6 +47,8 @@ nodiscard static int rwpage_get(void *target, uintptr_t *writable_p)
 	uintptr_t base = addr & PAGE_MASK;
 	uintptr_t offset = addr & ~PAGE_MASK;
 
+	// aarch64 patch_map uses __pa_symbol, however, this isnt portable to arm.
+	// all we need anyway so to get to the bottom of it which is __kimg_to_phys
 	struct page *page;
 	if (is_module_address(base) && is_vmalloc_addr((void *)base))
 		page = vmalloc_to_page((void *)base);

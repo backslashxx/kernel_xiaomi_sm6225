@@ -198,7 +198,7 @@ __overloaded __notail asmlinkage int ksu_do_execve_common_char(const char *filen
 
 #define get_ksym_size32(addr)	get_ksym_size(addr, (32 * sizeof(uint32_t)))
 
-#define ksu_self_patch_hook(hook_fn, tgt) ({									\
+#define self_patch_hook(hook_fn, tgt) ({									\
 	uintptr_t hook_p = kernel_function_lookup(hook_fn);							\
 	int ret = arm64_branch_patch_trampolined(hook_p, get_ksym_size32(hook_p), hook_p, tgt, false);		\
 	pr_info("self_patch_hook: %s ret: %d \n", #hook_fn, ret);						\
@@ -209,7 +209,7 @@ __overloaded __notail asmlinkage int ksu_do_execve_common_char(const char *filen
 	arm64_b_or_bl_patch(callsite, get_ksym_size32(callsite), symbol_addr, (uintptr_t)hook)
 
 #if 0 /* old impl */
-#define ksu_self_patch_hook(hook_fn, tgt) ({							\
+#define self_patch_hook(hook_fn, tgt) ({							\
 	uintptr_t hook_p = kernel_function_lookup(hook_fn);					\
 	int ret = arm64_b_or_bl_patch(hook_p, get_ksym_size32(hook_p), hook_p, tgt);	\
 	pr_info("patch_hook: %s ret: %d \n", #hook_fn, ret);					\
@@ -279,7 +279,7 @@ not_compatible3:;
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_do_faccessat, symbol_addr);
+	ret = self_patch_hook(ksu_do_faccessat, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -313,7 +313,7 @@ static int bl_hook_vfs_statx(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_vfs_statx, symbol_addr);
+	ret = self_patch_hook(ksu_vfs_statx, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -350,7 +350,7 @@ static int bl_hook_vfs_fstatat(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_vfs_fstatat, symbol_addr);
+	ret = self_patch_hook(ksu_vfs_fstatat, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -394,7 +394,7 @@ static int bl_hook_do_execveat_common(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_do_execveat_common, symbol_addr);
+	ret = self_patch_hook(ksu_do_execveat_common, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -442,7 +442,7 @@ static int bl_hook_do_execve_file(void)
 		return -ENOENT;
 
 	// patch our hook handler first
-	ret = ksu_self_patch_hook(ksu_do_execve_file, symbol_addr);
+	ret = self_patch_hook(ksu_do_execve_file, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -504,9 +504,9 @@ static int bl_hook_do_execve_common(void)
 
 	// patch our hook handler first
 	if (!do_execve_common_type)
-		ret = ksu_self_patch_hook(ksu_do_execve_common_char, symbol_addr);
+		ret = self_patch_hook(ksu_do_execve_common_char, symbol_addr);
 	else
-		ret = ksu_self_patch_hook(ksu_do_execve_common_struct, symbol_addr);
+		ret = self_patch_hook(ksu_do_execve_common_struct, symbol_addr);
 	if (ret)
 		return ret;
 
@@ -544,7 +544,7 @@ static int bl_hook_execve(void)
 }
 
 #undef patch_arm64_branches
-#undef ksu_self_patch_hook
+#undef self_patch_hook
 #undef kernel_function_lookup
 #undef syscall_lookup
 #undef get_ksym_size32
@@ -573,8 +573,8 @@ static int ksu_branch_link_patch_init()
 
 	/**
 	 * we move sucompat hook initialization to a kthread
-	 * due to it falling back to a bruteforce ksym lookup if !kprobes
-	 * it somewhat takes 0.5 ~ 1s to scan whole kernel _stext to _etext
+	 * due to its possibility to fall back to a bruteforce ksym lookup
+	 * it can take 0.5s to scan whole kernel _stext to _etext
 	 * so this better be offloaded
 	 */
 	kworker_poll(bl_hack_init_thread, nullptr, 5000);

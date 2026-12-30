@@ -46,6 +46,8 @@ static void __clear_cache(void *start, void *end)
 	__asm __volatile("isb sy");
 }
 
+// another option:
+// https://github.com/gcc-mirror/gcc/blob/master/libgcc/config/aarch64/sync-cache.c
 static void __clear_cache_range(void *start, size_t range)
 {
 	// start + range should be smaller than address space
