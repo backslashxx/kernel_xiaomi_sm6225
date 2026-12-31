@@ -264,7 +264,7 @@ out_unlock:
 			break;
 
 		scope_exit(kvfree, in_data);
-		struct policydb *new_db = kvmalloc(sizeof(*new_db), GFP_KERNEL | __GFP_ZERO);
+		struct policydb *new_db = kvzalloc(sizeof(*new_db), GFP_KERNEL);
 		if (!new_db)
 			break;
 
@@ -799,7 +799,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 			break;
 
 		scope_exit(kvfree, in_data);
-		struct policydb *new_db = kvmalloc(sizeof(*new_db), GFP_KERNEL | __GFP_ZERO);
+		struct policydb *new_db = kvzalloc(sizeof(*new_db), GFP_KERNEL);
 		if (!new_db)
 			break;
 
