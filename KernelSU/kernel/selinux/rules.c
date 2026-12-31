@@ -43,6 +43,10 @@ static u32 get_latest_granting_inc(void)
 	selinux_state.ss->latest_granting++;
 	return selinux_state.ss->latest_granting;
 }
+static int ksu_security_load_policy(void *data, size_t len)
+{
+	return security_load_policy(&selinux_state, data, len);
+}
 #else /* ! KSU_COMPAT_USE_SELINUX_STATE */
 static struct policydb *get_policydb(void)
 {
@@ -55,6 +59,10 @@ static u32 get_latest_granting_inc(void)
 		return 0;	
 	latest_granting++;
 	return latest_granting;
+}
+static int ksu_security_load_policy(void *data, size_t len)
+{
+	return security_load_policy(data, len);
 }
 #endif /* ! KSU_COMPAT_USE_SELINUX_STATE */
 
@@ -78,6 +86,44 @@ static noinline u32 ksym_get_latest_granting_inc(void)
 #define get_latest_granting_inc ksym_get_latest_granting_inc
 #endif
 
+// serialize_policydb
+static void *__serialize_policydb(struct policydb *db, size_t *len)
+{
+	size_t capacity, prev_len = 0;
+
+	// Some device policy db seems not marking type itself in type_attr_map_array
+	// policydb_read() adds each type to its own attribute map, so db->len may be smaller
+	// preserve one ebitmap entry for this condition to avoid trigger -EINVAL
+	capacity = *len + (size_t)db->p_types.nprim * (sizeof(u32) + sizeof(u64));
+
+	for (;;) {
+		void *data = kvmalloc(capacity, GFP_KERNEL);
+		struct policy_file fp = { .data = data, .len = capacity };
+		size_t written;
+		int ret;
+
+		if (!data) {
+			pr_err("alloc policy buffer len %zu\n", capacity);
+			return ERR_PTR(-ENOMEM);
+		}
+
+		ret = policydb_write(db, &fp);
+		written = capacity - fp.len;
+		if (!ret) {
+			*len = written;
+			return data;
+		}
+		kvfree(data);
+
+		// put_entry() returns -EINVAL on a short buffer. Stop if a larger buffer made no progress
+		if (ret != -EINVAL || written <= prev_len || capacity > SIZE_MAX / 2) {
+			pr_err("sepolicy: policydb_write: %d\n", ret);
+			return ERR_PTR(ret);
+		}
+		prev_len = written;
+		capacity *= 2;
+	}
+}
 #endif // < 5.10
 
 static int apply_kernelsu_rules_fn(void *ptr)
@@ -205,18 +251,65 @@ out_unlock:
 	lock_guard(mutex, &selinux_rules_mutex);
 	db = get_policydb();
 
-	/**
-	 * TODO:
-	 * it was actually planned to try doing sepolicy duplicate even 
-	 * before upstream did it, however, this is so shady as we cannot:
-	 * 1. deduce new size
-	 * 2. a small race window on policydb_read -> edit -> policydb_write
-	 * see:
-	 * https://github.com/tiann/KernelSU/commit/2bf6d88e922038
-	 * https://github.com/tiann/KernelSU/commit/88dc6ef010da76
-	 */
-	pause_machine(apply_kernelsu_rules_fn, (void *)db);
+#if 1 // wip, revisited version of https://github.com/backslashxx/KernelSU/commit/2bf6d88e92203802a07330f8063a998a247cea5f
+	scope_once() {
+		size_t len = db->len;
+		uint64_t snapshot = chibihash64(db, sizeof(*db), 0);
+// replacement window start
+		void *in_data = __serialize_policydb(db, &len);
+		if (IS_ERR(in_data))
+			break;
 
+		scope_exit(kvfree, in_data);
+		struct policydb *new_db = kvmalloc(sizeof(*new_db), GFP_KERNEL | __GFP_ZERO);
+		if (!new_db)
+			break;
+
+		scope_exit(kvfree, new_db);
+
+		struct policy_file fp = { .data = in_data, .len = len };
+		int ret = policydb_read(new_db, &fp);
+		if (ret)
+			break;
+
+		new_db->len = len;
+		apply_kernelsu_rules_fn((void *)new_db);
+
+		// see ksu_update_sepolicy_len
+		size_t out_len = new_db->len;
+		if (new_db->te_avtab.nel > db->te_avtab.nel)
+			out_len += (new_db->te_avtab.nel - db->te_avtab.nel) * (sizeof(struct avtab_key) + sizeof(struct avtab_datum));
+
+		void *out_data = __serialize_policydb(new_db, &out_len);
+		policydb_destroy(new_db);
+		if (IS_ERR(out_data))
+			break;
+
+		scope_exit(kvfree, out_data);
+// NOTE:
+// this will not fully eliminate the window still though so hmmm
+// ig for now fully relying on selinux itself while other cpus are spinning is still better
+// we can do a tight read-retry loop?
+// for now, just fallback to pause_machine if db->len != len ?
+		uint64_t verify = chibihash64(db, sizeof(*db), 0);
+		if (snapshot != verify) {
+			pr_info("sepolicy: db changed during dup! snapshot: 0x%lx verify: 0x%lx\n", snapshot, verify);
+			break;
+		}
+
+		pr_info("sepolicy: policydb consitent! hash: 0x%llx \n", verify);
+		ret = ksu_security_load_policy(out_data, out_len);
+		if (ret)
+			break;
+// replacement window end
+		pr_info("sepolicy: legacy dup+swap ok (%zu -> %zu bytes)\n", len, out_len);
+		smp_mb();
+		reset_avc_cache(get_latest_granting_inc());
+		return;
+	}
+	pr_info("sepolicy: fallback to pause_machine\n");
+#endif
+	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 	smp_mb();
 	reset_avc_cache(get_latest_granting_inc());
 #endif
@@ -599,6 +692,7 @@ out_free:
 #else
 
 struct handle_sepolicy_args {
+	void *ctx_policydb;
 	void *ctx_success_cmd_count;
 	void *ctx_payload;
 	u64 ctx_data_len;
@@ -611,7 +705,7 @@ static int handle_sepolicy_fn(void *data)
 	u32 cmd_index = 0;
 	int success_cmd_count = 0;
 
-	struct policydb *db = get_policydb();
+	struct policydb *db = ctx_policydb;
 	struct handle_sepolicy_args *ctx = data;
 	u8 *payload = (u8 *)ctx->ctx_payload;
 	u64 data_len = ctx->ctx_data_len;
@@ -685,6 +779,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		pr_info("SELinux permissive or disabled when handle policy!\n");
 
 	struct handle_sepolicy_args ctx;
+	ctx.ctx_policydb = (void *)get_policydb();
 	ctx.ctx_success_cmd_count = (void *)&success_cmd_count;
 	ctx.ctx_payload = (void *)payload;
 	ctx.ctx_data_len = (u64)data_len;
