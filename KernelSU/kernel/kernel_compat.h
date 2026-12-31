@@ -54,7 +54,7 @@ static void *kvmalloc_compat(size_t bytes, gfp_t flags)
 	return vmalloc(bytes);
 }
 #define kvmalloc kvmalloc_compat
-#define kvzalloc(size, flags)	{( kvmalloc(size, flags | __GFP_ZERO); })
+#define kvzalloc(size, flags)	({ kvmalloc_compat(size, flags | __GFP_ZERO); })
 
 static void *kvmalloc_array_compat(size_t n, size_t size, gfp_t flags)
 {
