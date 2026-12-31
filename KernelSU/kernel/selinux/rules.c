@@ -254,11 +254,10 @@ out_unlock:
 	lock_guard(mutex, &selinux_rules_mutex);
 	db = get_policydb();
 
-#if 1 // wip, revisited version of https://github.com/backslashxx/KernelSU/commit/2bf6d88e92203802a07330f8063a998a247cea5f
 	scope_once() {
 		size_t len = db->len;
 		uint64_t snapshot = chibihash64(db, sizeof(*db), 0);
-// replacement window start
+		// replacement window start
 		void *in_data = __serialize_policydb(db, &len);
 		if (IS_ERR(in_data))
 			break;
@@ -289,29 +288,33 @@ out_unlock:
 			break;
 
 		scope_exit(kvfree, out_data);
-// NOTE:
-// this will not fully eliminate the window still though so hmmm
-// ig for now fully relying on selinux itself while other cpus are spinning is still better
-// we can do a tight read-retry loop?
-// for now, just fallback to pause_machine if db->len != len ?
+
+		/**
+		 * this will not fully eliminate the window still though so hmmm
+		 * ig for now fully relying on selinux itself while other cpus are spinning is still better
+		 * we can do a tight read-retry loop?
+		 * for now, just fallback to pause_machine if db changes
+		 * ref: https://github.com/tiann/KernelSU/commit/2bf6d88e92203802a07330f8063a998a247cea5f
+		 */
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
 			pr_info("sepolicy: db changed during dup! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
 			break;
 		}
 
+		// load new db, replacement window ends
 		pr_info("sepolicy: policydb consitent! hash: 0x%llx \n", verify);
 		ret = ksu_security_load_policy(out_data, out_len);
 		if (ret)
 			break;
-// replacement window end
+
 		pr_info("sepolicy: legacy dup+swap ok (%zu -> %zu bytes)\n", len, out_len);
 		smp_mb();
 		reset_avc_cache(get_latest_granting_inc());
 		return;
 	}
 	pr_info("sepolicy: fallback to pause_machine\n");
-#endif
+
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
 	smp_mb();
@@ -790,7 +793,6 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	ctx.ctx_payload = (void *)payload;
 	ctx.ctx_data_len = (u64)data_len;
 
-#if 1 // wip
 	scope_once() {
 		size_t len = db->len;
 		uint64_t snapshot = chibihash64(db, sizeof(*db), 0);
@@ -838,14 +840,14 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		if (ret)
 			break;
 
-		pr_info("sepolicy: legacy dup+swap ok (%zu -> %zu bytes)\n", len, out_len);
+		pr_info("sepolicy: legacy duplicate+swap ok (%zu -> %zu bytes)\n", len, out_len);
 		smp_mb();
 		reset_avc_cache(get_latest_granting_inc());
 		return success_cmd_count;
 	}
 	pr_info("sepolicy: fallback to pause_machine\n");
-#endif
 
+	// this gets mutated to new_db on duplicate+swap above
 	ctx.ctx_policydb = nullptr;
 	ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
 	if (ret)
