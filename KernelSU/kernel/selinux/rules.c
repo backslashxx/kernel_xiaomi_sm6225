@@ -705,8 +705,8 @@ static int handle_sepolicy_fn(void *data)
 	u32 cmd_index = 0;
 	int success_cmd_count = 0;
 
-	struct policydb *db = ctx_policydb;
 	struct handle_sepolicy_args *ctx = data;
+	struct policydb *db = (ctx->ctx_policydb) ?: get_policydb();
 	u8 *payload = (u8 *)ctx->ctx_payload;
 	u64 data_len = ctx->ctx_data_len;
 
@@ -778,13 +778,74 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	if (!getenforce())
 		pr_info("SELinux permissive or disabled when handle policy!\n");
 
+	int ret;
+	struct policydb *db = get_policydb();
 	struct handle_sepolicy_args ctx;
-	ctx.ctx_policydb = (void *)get_policydb();
+	ctx.ctx_policydb = nullptr;
 	ctx.ctx_success_cmd_count = (void *)&success_cmd_count;
 	ctx.ctx_payload = (void *)payload;
 	ctx.ctx_data_len = (u64)data_len;
 
-	int ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
+#if 1 // wip
+	scope_once() {
+		size_t len = db->len;
+		uint64_t snapshot = chibihash64(db, sizeof(*db), 0);
+		void *in_data = __serialize_policydb(db, &len);
+		if (IS_ERR(in_data))
+			break;
+
+		scope_exit(kvfree, in_data);
+		struct policydb *new_db = kvmalloc(sizeof(*new_db), GFP_KERNEL | __GFP_ZERO);
+		if (!new_db)
+			break;
+
+		scope_exit(kvfree, new_db);
+
+		struct policy_file fp = { .data = in_data, .len = len };
+		ret = policydb_read(new_db, &fp);
+		if (ret)
+			break;
+
+		new_db->len = len;
+		ctx.ctx_policydb = (void *)new_db;
+		int ret = handle_sepolicy_fn((void *)&ctx);
+		if (ret) {
+			policydb_destroy(new_db);
+			return ret;
+		}
+
+		// see ksu_update_sepolicy_len
+		size_t out_len = new_db->len;
+		if (new_db->te_avtab.nel > db->te_avtab.nel)
+			out_len += (new_db->te_avtab.nel - db->te_avtab.nel) * (sizeof(struct avtab_key) + sizeof(struct avtab_datum));
+
+		void *out_data = __serialize_policydb(new_db, &out_len);
+		policydb_destroy(new_db);
+		if (IS_ERR(out_data))
+			break;
+
+		scope_exit(kvfree, out_data);
+		uint64_t verify = chibihash64(db, sizeof(*db), 0);
+		if (snapshot != verify) {
+			pr_info("sepolicy: db changed during dup! snapshot: 0x%lx verify: 0x%lx\n", snapshot, verify);
+			break;
+		}
+
+		pr_info("sepolicy: policydb consitent! hash: 0x%llx \n", verify);
+		ret = ksu_security_load_policy(out_data, out_len);
+		if (ret)
+			break;
+
+		pr_info("sepolicy: legacy dup+swap ok (%zu -> %zu bytes)\n", len, out_len);
+		smp_mb();
+		reset_avc_cache(get_latest_granting_inc());
+		return success_cmd_count;
+	}
+	pr_info("sepolicy: fallback to pause_machine\n");
+#endif
+
+	ctx.ctx_policydb = nullptr;
+	ret = pause_machine(handle_sepolicy_fn, (void *)&ctx);
 	if (ret)
 		return ret;
 
