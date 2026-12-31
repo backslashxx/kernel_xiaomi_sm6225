@@ -124,6 +124,9 @@ static void *__serialize_policydb(struct policydb *db, size_t *len)
 		capacity *= 2;
 	}
 }
+
+DEFINE_SCOPE_EXIT(policydb_destroy, struct policydb *);
+
 #endif // < 5.10
 
 static int apply_kernelsu_rules_fn(void *ptr)
@@ -272,6 +275,7 @@ out_unlock:
 		if (ret)
 			break;
 
+		scope_exit(policydb_destroy, new_db);
 		new_db->len = len;
 		apply_kernelsu_rules_fn((void *)new_db);
 
@@ -281,7 +285,6 @@ out_unlock:
 			out_len += (new_db->te_avtab.nel - db->te_avtab.nel) * (sizeof(struct avtab_key) + sizeof(struct avtab_datum));
 
 		void *out_data = __serialize_policydb(new_db, &out_len);
-		policydb_destroy(new_db);
 		if (IS_ERR(out_data))
 			break;
 
@@ -806,13 +809,12 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		if (ret)
 			break;
 
+		scope_exit(policydb_destroy, new_db);
 		new_db->len = len;
 		ctx.ctx_policydb = (void *)new_db;
 		int ret = handle_sepolicy_fn((void *)&ctx);
-		if (ret) {
-			policydb_destroy(new_db);
+		if (ret)
 			return ret;
-		}
 
 		// see ksu_update_sepolicy_len
 		size_t out_len = new_db->len;
@@ -820,7 +822,6 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 			out_len += (new_db->te_avtab.nel - db->te_avtab.nel) * (sizeof(struct avtab_key) + sizeof(struct avtab_datum));
 
 		void *out_data = __serialize_policydb(new_db, &out_len);
-		policydb_destroy(new_db);
 		if (IS_ERR(out_data))
 			break;
 
