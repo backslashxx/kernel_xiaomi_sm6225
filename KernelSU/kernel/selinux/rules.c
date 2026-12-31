@@ -86,11 +86,11 @@ static noinline u32 ksym_get_latest_granting_inc(void)
 #define get_latest_granting_inc ksym_get_latest_granting_inc
 #endif
 
-// see ksu_dup_sepolicy
-static void __fixup_policydb_config(const struct policydb *db, void *data, size_t written)
+// see ksu_dup_sepolicy, basically android's bullshit
+static void fixup_policydb_netlink_config(const struct policydb *db, void *data, size_t len)
 {
 	constexpr size_t kConfigOff = 20;
-	if (written < kConfigOff + sizeof(u32))
+	if (!(len >= kConfigOff + sizeof(u32)))
 		return;
 
 	u32 *config_ptr = (u32 *)((uintptr_t)data + kConfigOff);
@@ -132,7 +132,7 @@ static void *__serialize_policydb(struct policydb *db, size_t *len)
 		ret = policydb_write(db, &fp);
 		written = capacity - fp.len;
 		if (!ret) {
-			__fixup_policydb_config(db, data, written); // ^^
+			fixup_policydb_netlink_config(db, data, written); // ^^
 			*len = written;
 			return data;
 		}
