@@ -89,7 +89,7 @@ static noinline u32 ksym_get_latest_granting_inc(void)
 // see ksu_dup_sepolicy
 static void __fixup_policydb_config(const struct policydb *db, void *data, size_t written)
 {
-	static const size_t kConfigOff = 20;
+	constexpr size_t kConfigOff = 20;
 	if (written < kConfigOff + sizeof(u32))
 		return;
 
@@ -282,10 +282,11 @@ out_unlock:
 	 * 2. allocate new db and parse in_data -> new_db (policydb_read)
 	 * 3. do our shit on new_db
 	 * 4. serialize new_db -> out_data
-	 * 5. verify if db is still db
+	 * 5. verify if db is still db, if not, retry from 1
 	 * 6. security_load_policy, load out_data (new_db, see: 4)
-	 * ^ for any failure, just fallback to hotpatch.
+	 * ^ for any other failure, just fallback to hotpatch.
 	 */
+retry:;	// WARNING: unlimited retries :p
 	scope_once() {
 		size_t len = db->len;
 		uint64_t snapshot = chibihash64(db, sizeof(*db), 0);
@@ -323,21 +324,21 @@ out_unlock:
 		/**
 		 * this will not fully eliminate the window still though so hmmm
 		 * ig for now fully relying on selinux itself while other cpus are spinning is still better
-		 * we can do a tight read-retry loop?
-		 * for now, just fallback to pause_machine if db changes, best-effort basically.
+		 * verify and load policy inside pause machine? its using rwlock so it should work
+		 * for now, just just rery, fallback to pause_machine for any other failure, best-effort basically.
 		 * ref: https://github.com/tiann/KernelSU/commit/2bf6d88e92203802a07330f8063a998a247cea5f
 		 */
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
-			pr_info("sepolicy: db changed during dup! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
-			break;
+			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
+			goto retry;
 		}
 
 		// load new db, replacement window ends
-		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
 		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
+		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return; // security_load_policy already resets cache
 	}
@@ -821,6 +822,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 	ctx.ctx_payload = (void *)payload;
 	ctx.ctx_data_len = (u64)data_len;
 
+retry:;
 	scope_once() {
 		size_t len = db->len;
 		uint64_t snapshot = chibihash64(db, sizeof(*db), 0);
@@ -857,14 +859,14 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		scope_exit(kvfree, out_data);
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
-			pr_info("sepolicy: db changed during dup! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
-			break;
+			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
+			goto retry;
 		}
 
-		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
 		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
+		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return success_cmd_count;
 	}
