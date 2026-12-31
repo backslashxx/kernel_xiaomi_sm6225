@@ -313,6 +313,7 @@ out_unlock:
 	pr_info("sepolicy: fallback to pause_machine\n");
 #endif
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
+
 	smp_mb();
 	reset_avc_cache(get_latest_granting_inc());
 #endif
