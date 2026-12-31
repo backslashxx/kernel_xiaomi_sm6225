@@ -296,7 +296,7 @@ out_unlock:
 // for now, just fallback to pause_machine if db->len != len ?
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
-			pr_info("sepolicy: db changed during dup! snapshot: 0x%lx verify: 0x%lx\n", snapshot, verify);
+			pr_info("sepolicy: db changed during dup! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
 			break;
 		}
 
@@ -828,7 +828,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		scope_exit(kvfree, out_data);
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
-			pr_info("sepolicy: db changed during dup! snapshot: 0x%lx verify: 0x%lx\n", snapshot, verify);
+			pr_info("sepolicy: db changed during dup! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
 			break;
 		}
 
