@@ -86,7 +86,7 @@ static noinline u32 ksym_get_latest_granting_inc(void)
 #define get_latest_granting_inc ksym_get_latest_granting_inc
 #endif
 
-// serialize_policydb
+// serialize_policydb, https://github.com/tiann/KernelSU/pull/4148
 static void *__serialize_policydb(struct policydb *db, size_t *len)
 {
 	size_t capacity, prev_len = 0;
@@ -124,9 +124,7 @@ static void *__serialize_policydb(struct policydb *db, size_t *len)
 		capacity *= 2;
 	}
 }
-
 DEFINE_SCOPE_EXIT(policydb_destroy, struct policydb *);
-
 #endif // < 5.10
 
 static int apply_kernelsu_rules_fn(void *ptr)
@@ -303,7 +301,7 @@ out_unlock:
 		}
 
 		// load new db, replacement window ends
-		pr_info("sepolicy: policydb consitent! hash: 0x%llx \n", verify);
+		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
 		ret = ksu_security_load_policy(out_data, out_len);
 		if (ret)
 			break;
@@ -835,7 +833,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 			break;
 		}
 
-		pr_info("sepolicy: policydb consitent! hash: 0x%llx \n", verify);
+		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
 		ret = ksu_security_load_policy(out_data, out_len);
 		if (ret)
 			break;
