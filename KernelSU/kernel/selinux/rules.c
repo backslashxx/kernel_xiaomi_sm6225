@@ -86,6 +86,28 @@ static noinline u32 ksym_get_latest_granting_inc(void)
 #define get_latest_granting_inc ksym_get_latest_granting_inc
 #endif
 
+// see ksu_dup_sepolicy
+static void __fixup_policydb_config(const struct policydb *db, void *data, size_t written)
+{
+	static const size_t kConfigOff = 20;
+	if (written < kConfigOff + sizeof(u32))
+		return;
+
+	u32 *config_ptr = (u32 *)((uintptr_t)data + kConfigOff);
+#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE
+	if (db->android_netlink_route) {
+		pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE\n");
+		*config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
+	}
+#endif
+#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH
+	if (db->android_netlink_getneigh) {
+		pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH\n");
+		*config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
+	}
+#endif
+}
+
 // serialize_policydb, https://github.com/tiann/KernelSU/pull/4148
 static void *__serialize_policydb(struct policydb *db, size_t *len)
 {
@@ -97,7 +119,7 @@ static void *__serialize_policydb(struct policydb *db, size_t *len)
 	capacity = *len + (size_t)db->p_types.nprim * (sizeof(u32) + sizeof(u64));
 
 	for (;;) {
-		void *data = kvmalloc(capacity, GFP_KERNEL);
+		void *data = kvmalloc(capacity, GFP_KERNEL); // kvmalloc
 		struct policy_file fp = { .data = data, .len = capacity };
 		size_t written;
 		int ret;
@@ -110,6 +132,7 @@ static void *__serialize_policydb(struct policydb *db, size_t *len)
 		ret = policydb_write(db, &fp);
 		written = capacity - fp.len;
 		if (!ret) {
+			__fixup_policydb_config(db, data, written); // ^^
 			*len = written;
 			return data;
 		}
@@ -252,6 +275,17 @@ out_unlock:
 	lock_guard(mutex, &selinux_rules_mutex);
 	db = get_policydb();
 
+	/**
+	 * this is here so we do NOT get lost:
+	 *
+	 * 1. shallow snapshot and serialize original db -> in_data
+	 * 2. allocate new db and parse in_data -> new_db (policydb_read)
+	 * 3. do our shit on new_db
+	 * 4. serialize new_db -> out_data
+	 * 5. verify if db is still db
+	 * 6. security_load_policy, load out_data (new_db, see: 4)
+	 * ^ for any failure, just fallback to hotpatch.
+	 */
 	scope_once() {
 		size_t len = db->len;
 		uint64_t snapshot = chibihash64(db, sizeof(*db), 0);
@@ -268,8 +302,7 @@ out_unlock:
 		scope_exit(kvfree, new_db);
 
 		struct policy_file fp = { .data = in_data, .len = len };
-		int ret = policydb_read(new_db, &fp);
-		if (ret)
+		if (!!policydb_read(new_db, &fp))
 			break;
 
 		scope_exit(policydb_destroy, new_db);
@@ -291,7 +324,7 @@ out_unlock:
 		 * this will not fully eliminate the window still though so hmmm
 		 * ig for now fully relying on selinux itself while other cpus are spinning is still better
 		 * we can do a tight read-retry loop?
-		 * for now, just fallback to pause_machine if db changes
+		 * for now, just fallback to pause_machine if db changes, best-effort basically.
 		 * ref: https://github.com/tiann/KernelSU/commit/2bf6d88e92203802a07330f8063a998a247cea5f
 		 */
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
@@ -302,14 +335,11 @@ out_unlock:
 
 		// load new db, replacement window ends
 		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
-		ret = ksu_security_load_policy(out_data, out_len);
-		if (ret)
+		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
-		pr_info("sepolicy: legacy dup+swap ok (%zu -> %zu bytes)\n", len, out_len);
-		smp_mb();
-		reset_avc_cache(get_latest_granting_inc());
-		return;
+		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
+		return; // security_load_policy already resets cache
 	}
 	pr_info("sepolicy: fallback to pause_machine\n");
 
@@ -806,18 +836,16 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		scope_exit(kvfree, new_db);
 
 		struct policy_file fp = { .data = in_data, .len = len };
-		ret = policydb_read(new_db, &fp);
-		if (ret)
+		if (!!policydb_read(new_db, &fp))
 			break;
 
 		scope_exit(policydb_destroy, new_db);
 		new_db->len = len;
 		ctx.ctx_policydb = (void *)new_db;
-		int ret = handle_sepolicy_fn((void *)&ctx);
+		ret = handle_sepolicy_fn((void *)&ctx);
 		if (ret)
 			return ret;
 
-		// see ksu_update_sepolicy_len
 		size_t out_len = new_db->len;
 		if (new_db->te_avtab.nel > db->te_avtab.nel)
 			out_len += (new_db->te_avtab.nel - db->te_avtab.nel) * (sizeof(struct avtab_key) + sizeof(struct avtab_datum));
@@ -834,13 +862,10 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 		}
 
 		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
-		ret = ksu_security_load_policy(out_data, out_len);
-		if (ret)
+		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
-		pr_info("sepolicy: legacy duplicate+swap ok (%zu -> %zu bytes)\n", len, out_len);
-		smp_mb();
-		reset_avc_cache(get_latest_granting_inc());
+		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return success_cmd_count;
 	}
 	pr_info("sepolicy: fallback to pause_machine\n");
