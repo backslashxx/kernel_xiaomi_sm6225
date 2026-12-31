@@ -95,6 +95,8 @@ static void sh_hazptr_free(struct ksu_hide_buf *old_ptr)
 	if (!old_ptr)
 		return;
 
+	smp_mb();
+
 	// acquire it on ALL cpus!
 	// only free it once ALL slots say that their slot no longer contains old ptr
 	// if a reader sleeps while owning a hazard slot, your phone is now a hand warmer.
@@ -234,29 +236,29 @@ static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_i
 
 	const char *space = strnchr(str, limit, ' ');
 
-{ // scope++
-	struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
-	if (unlikely(!type_buf))
-		goto check_rule;
+	scope_once() {
+		struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
+		if (unlikely(!type_buf))
+			break;
 
-	size_t test_limit = limit;
-	if (space) {
-		test_limit = space - str;
-		const char *space2 = strnchr(space + 1, limit - (space - str) - 1, ' ');
-		if (space2)
-			test_limit = space2 - str;
+		size_t test_limit = limit;
+		if (space) {
+			test_limit = space - str;
+			const char *space2 = strnchr(space + 1, limit - (space - str) - 1, ' ');
+			if (space2)
+				test_limit = space2 - str;
+		}
+
+		size_t offset = 0;
+		while (type_buf->len > offset) {
+			const char *current_entry = type_buf->data + offset;
+
+			if (strnstr(str, current_entry, test_limit))
+				return true;
+
+			offset = offset + strlen(current_entry) + 1;
+		}
 	}
-
-	size_t offset = 0;
-	while (type_buf->len > offset) {
-		const char *current_entry = type_buf->data + offset;
-
-		if (strnstr(str, current_entry, test_limit))
-			return true;
-
-		offset = offset + strlen(current_entry) + 1;
-	}
-} // scope--
 
 check_rule:
 	if (types_only)
@@ -267,25 +269,25 @@ check_rule:
 	if (!str2)
 		return false;
 
-{ // scope++
-	struct ksu_hide_buf *rule_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_rule_list);
-	if (unlikely(!rule_buf))
-		return false;
-	
-	size_t offset = 0;
-	while (rule_buf->len > offset) {
-		const char *src_rule = rule_buf->data + offset;
-		size_t src_sz = strlen(src_rule) + 1;
+	scope_once() {
+		struct ksu_hide_buf *rule_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_rule_list);
+		if (unlikely(!rule_buf))
+			break;
+		
+		size_t offset = 0;
+		while (rule_buf->len > offset) {
+			const char *src_rule = rule_buf->data + offset;
+			size_t src_sz = strlen(src_rule) + 1;
 
-		const char *tgt_rule = src_rule + src_sz;
-		size_t tgt_sz = strlen(tgt_rule) + 1;
+			const char *tgt_rule = src_rule + src_sz;
+			size_t tgt_sz = strlen(tgt_rule) + 1;
 
-		if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str) - 1))
-			return true;
+			if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str) - 1))
+				return true;
 
-		offset = offset + src_sz + tgt_sz;
+			offset = offset + src_sz + tgt_sz;
+		}
 	}
-} // scope--
 	return false;
 }
 

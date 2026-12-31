@@ -357,6 +357,17 @@ static int selinux_hide_feature_set(u64 value)
 	bool enable = value != 0;
 	int ret = 0;
 
+	// toggle feature to print sizes, to track memory use
+	scope_once() {
+		struct ksu_hide_buf *buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
+		if (buf) pr_info("selinux_hide: type_list: %zu / %zu \n", buf->len, ksize(buf));
+
+	}
+	scope_once() {
+		struct ksu_hide_buf *buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_rule_list);
+		if (buf) pr_info("selinux_hide: rule_list: %zu / %zu \n", buf->len, ksize(buf));
+	}
+
 	if (enable == ksu_selinux_hide_enabled)
 		return 0;
 
