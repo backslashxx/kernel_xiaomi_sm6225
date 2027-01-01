@@ -306,8 +306,9 @@ typedef typeof(nullptr) nullptr_t;
 #endif
 
 /**
- * C2y's countof
+ * c2y's countof
  * - this is literally like kernel's ARRAY_SIZE
+ * - literally (sizeof(a) / sizeof(a[0])) with checks.
  */
 #if __has_feature(c_countof) || __has_extension(c_countof)
 #define countof(a) _Countof(a)

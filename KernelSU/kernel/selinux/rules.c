@@ -382,12 +382,11 @@ retry:;	// WARNING: unlimited retries :p
 		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
-		pr_info("sepolicy: policydb consistent! hash: 0x%016llx \n", verify);
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return; // security_load_policy already resets cache
 	}
 	pr_info("sepolicy: fallback to pause_machine\n");
-	// probably useless now, this is only kept as an insurance.
+	// this is only kept as an insurance for -ENOMEM
 
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
@@ -912,7 +911,6 @@ retry:;
 		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
-		pr_info("sepolicy: policydb consistent! hash: 0x%016llx \n", verify);
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return success_cmd_count;
 	}

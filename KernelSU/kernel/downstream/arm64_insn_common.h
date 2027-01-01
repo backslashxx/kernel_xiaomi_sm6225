@@ -93,6 +93,17 @@ static int arm64_insn_patch_text_nosync(void *addrs[], u32 insns[], int cnt)
 	return res;
 }
 
+static void flush_caches(void *p)
+{
+	uintptr_t page = (uintptr_t)p & PAGE_MASK;
+	__clear_cache_range((void *)page, PAGE_SIZE);
+}
+
+static void flush_caches_byref(void *pptr)
+{
+	flush_caches(*(volatile void **)pptr);
+}
+
 static int write_insns_in_same_page(void *data)
 {
 	struct insn_write_multi {
@@ -117,18 +128,12 @@ static int write_insns_in_same_page(void *data)
 		uint32_t *target = (uint32_t *)(writable_page + offset);	
 		if (copy_to_kernel_nofault((void *)target, &insns[i], sizeof(uint32_t)))
 			break;
-
+		__clear_cache_range(addrs[i], 4);
 		ret = 0;
 	}
 	local_irq_enable();
 	preempt_enable();
-	if (ret)
-		return -EFAULT;
-
-	for (int i = 0; i < cnt; i++)
-		__clear_cache_range(addrs[i], 4);
-
-	return 0;
+	return ret;
 }
 
 static int write_single_insn(void *data)
@@ -139,17 +144,6 @@ static int write_single_insn(void *data)
 	};
 	struct insn_write_single *arg = data;
 	return vmap_patch_u32_nosync(arg->addr, arg->insn);
-}
-
-static void flush_caches(void *p)
-{
-	uintptr_t page = (uintptr_t)p & PAGE_MASK;
-	__clear_cache_range((void *)page, PAGE_SIZE);
-}
-
-static void flush_caches_byref(void *pptr)
-{
-	flush_caches(*(volatile void **)pptr);
 }
 
 static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)

@@ -67,8 +67,13 @@
 - however if theres syscall table hook, we hook it on there instead
 - we also use this for "second stage apply" instead of execve_ksud
 
-### selinux_hide
-- we have a thin implementation downstream
+### selinux
+#### legacy selinux apply
+- we dup and patch via security_load_policy, best-effort retry loop. related: [1](https://github.com/tiann/KernelSU/commit/2bf6d88e92203802a07330f8063a998a247cea5f) [2](https://github.com/tiann/KernelSU/pull/4148)
+- exlusivity via hooking /sys/fs/selinux/load's write fs_op
+- hotpatches for any failure (probably unreachable unless -ENOMEM)
+#### selinux_hide
+- we have a thin implementation downstream, vetoes what selinux sees.
 - no kallsyms reliance, we hunt file operations instead, we try to keep this if possible.
 - dedicated aarch64 implementation is available, best effort, fallbacks to original if it fails.
 

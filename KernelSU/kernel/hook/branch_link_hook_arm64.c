@@ -475,7 +475,6 @@ static int bl_hook_do_execve_file(void)
 }
 #endif
 
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
 #define DO_EXECVE_TYPE_char	const char *filename, const char __user *const __user *__argv, const char __user *const __user *__envp
 #define DO_EXECVE_TYPE_struct	struct filename *filename, const char __user *const __user *__argv, const char __user *const __user *__envp
@@ -526,7 +525,7 @@ static int bl_hook_do_execve_common(void)
 }
 #undef DO_EXECVE_TYPE_char
 #undef DO_EXECVE_TYPE_struct
-#endif
+#endif // < 3.19
 
 static int bl_hook_execve(void)
 {
