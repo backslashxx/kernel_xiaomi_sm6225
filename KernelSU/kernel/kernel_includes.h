@@ -551,7 +551,7 @@ DEFINE_SCOPED_LOCK(mutex, struct mutex *, mutex_lock, mutex_unlock);
 
 /**
  * scope_once
- * - literally just for scoping
+ * - a for loop that only executes once. for breakable scoping
  */
 #define scope_once_impl(var)	for (int var = 1; !!var; var = 0)
 #define scope_once()		scope_once_impl(__rnd_dummy_var)
