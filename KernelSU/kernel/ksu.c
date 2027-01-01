@@ -224,16 +224,23 @@
 
 static inline void ksu_print_build_info(void)
 {
-	pr_info("Initialized on: %s (%s)%s\n", UTS_RELEASE, UTS_MACHINE, EXTRA_FEATURES);
+	down_read(&uts_sem);
+	const struct new_utsname *uname = utsname();
+	pr_info("Initialized on: %s (%s)%s\n", uname->release, uname->machine, EXTRA_FEATURES);
+	up_read(&uts_sem);
 
 #if defined(__VERSION__) && defined(__STDC_VERSION__)
 #if defined(__clang_version__)
-	pr_info("Built with: Clang %d.%d.%d w/ stdc: %ld\n", __clang_major__, __clang_minor__, __clang_patchlevel__, __STDC_VERSION__);
+	pr_info("Compiled with: Clang %d.%d.%d w/ stdc: %ld\n", __clang_major__, __clang_minor__, __clang_patchlevel__, __STDC_VERSION__);
 #else
-	pr_info("Built with: GCC %s w/ stdc: %ld\n", __VERSION__, __STDC_VERSION__);
+	pr_info("Compiled with: GCC %s w/ stdc: %ld\n", __VERSION__, __STDC_VERSION__);
 #endif
 #endif
-
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpragmas"
+#pragma GCC diagnostic ignored "-Wdate-time"
+	pr_info("Build date: "__TIMESTAMP__"\n");
+#pragma GCC diagnostic pop
 }
 
 static int __init kernelsu_init(void)
