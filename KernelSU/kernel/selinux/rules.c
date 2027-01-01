@@ -148,6 +148,53 @@ static void *__serialize_policydb(struct policydb *db, size_t *len)
 	}
 }
 DEFINE_SCOPE_EXIT(policydb_destroy, struct policydb *);
+
+#if 1 //def CONFIG_KSU_DEBUG	// stress test, feels overkill, retry loop seems enough
+// cat /sys/fs/selinux/policy > /tmp/pol && sz=$(stat -c %s /tmp/pol) && while true; do dd if=/tmp/pol of=/sys/fs/selinux/load bs="$sz" count=1 2>/dev/null; done
+// while true; do ksud sepolicy patch "allow shell shell file read"; done
+// dmesg -w | grep "sepolicy:"
+
+static void *sel_write_load_fn __read_mostly = nullptr; // TODO: BL hook sel_write_load->security_load_policy
+__nocfi asmlinkage ssize_t ksu_sel_write_load(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
+{
+	lock_guard(mutex, &selinux_rules_mutex);
+	return reinterpret_fptr(ksu_sel_write_load, sel_write_load_fn)(file, buf, count, ppos);
+}
+
+static void ksu_init_hook_sel_load_ops_write(void)
+{
+	if (!!READ_ONCE(sel_write_load_fn))
+		return;
+
+	struct path path;
+	const char *selinux_load = "/sys/fs/selinux/load";
+	int error = kern_path(selinux_load, LOOKUP_FOLLOW, &path);
+	if (error) {
+		pr_info("sepolicy: kern_path %s err: %d\n", selinux_load, error);
+			return;
+	}
+
+	pr_info("sepolicy: kern_path %s ok!\n", selinux_load);
+	if (!path.dentry || !d_inode(path.dentry))
+		goto bail_out;
+
+	struct file_operations *fops = (struct file_operations *)d_inode(path.dentry)->i_fop;
+	if (!fops || !fops->write)
+		goto bail_out;
+	
+	pr_info("sepolicy: found sel_load_ops->write at 0x%lx\n", (uintptr_t)fops->write);
+	patch_ptr_slot_kick_cpu((void **)&sel_write_load_fn, (void *)fops->write);
+
+	int ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_sel_write_load);
+	pr_info("sepolicy: sel_load_ops->write hijack ret: %d\n", ret);
+
+bail_out:
+	path_put(&path);
+}
+#else 
+#define ksu_init_hook_sel_load_ops_write() do { } while(0)
+#endif // CONFIG_KSU_DEBUG
+
 #endif // < 5.10
 
 static int apply_kernelsu_rules_fn(void *ptr)
@@ -272,6 +319,7 @@ void apply_kernelsu_rules()
 out_unlock:
 	mutex_unlock(&selinux_state.policy_mutex);
 #else
+	ksu_init_hook_sel_load_ops_write();
 	lock_guard(mutex, &selinux_rules_mutex);
 	db = get_policydb();
 
@@ -325,12 +373,12 @@ retry:;	// WARNING: unlimited retries :p
 		 * this will not fully eliminate the window still though so hmmm
 		 * ig for now fully relying on selinux itself while other cpus are spinning is still better
 		 * verify and load policy inside pause machine? its using rwlock so it should work
-		 * for now, just just rery, fallback to pause_machine for any other failure, best-effort basically.
+		 * for now, we just retry, fallback to pause_machine for any other failure, best-effort basically.
 		 * ref: https://github.com/tiann/KernelSU/commit/2bf6d88e92203802a07330f8063a998a247cea5f
 		 */
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
-			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
+			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%016llxllx verify: 0x%016llx\n", snapshot, verify);
 			goto retry;
 		}
 
@@ -338,7 +386,7 @@ retry:;	// WARNING: unlimited retries :p
 		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
-		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
+		pr_info("sepolicy: policydb consistent! hash: 0x%016llx \n", verify);
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return; // security_load_policy already resets cache
 	}
@@ -791,6 +839,7 @@ out:
 	*(int *)(ctx->ctx_success_cmd_count) = success_cmd_count;
 	return ret;
 }
+
 int handle_sepolicy(void __user *user_data, u64 data_len)
 {
 	u8 *payload;
@@ -859,14 +908,14 @@ retry:;
 		scope_exit(kvfree, out_data);
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
-			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%llx verify: 0x%llx\n", snapshot, verify);
+			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%016llx verify: 0x%016llx\n", snapshot, verify);
 			goto retry;
 		}
 
 		if (!!ksu_security_load_policy(out_data, out_len))
 			break;
 
-		pr_info("sepolicy: policydb consistent! hash: 0x%llx \n", verify);
+		pr_info("sepolicy: policydb consistent! hash: 0x%016llx \n", verify);
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return success_cmd_count;
 	}

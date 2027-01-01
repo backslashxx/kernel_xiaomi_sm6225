@@ -111,7 +111,7 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, const void
 
 // selinux_transaction_write hijack
 static ssize_t (*selinux_transaction_write_fn)(struct file *file, const char __user *buf, size_t size, loff_t *pos) __read_mostly = nullptr;
-static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
+__nocfi asmlinkage ssize_t ksu_selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
 {
 	if (!should_hide_selinux())
 		goto skip_destroy;
@@ -183,6 +183,9 @@ skip_destroy:
 
 static void ksu_init_hook_transaction_ops_write(void)
 {
+	if (!!READ_ONCE(selinux_transaction_write_fn))
+		return;
+
 	struct path path;
 	const char *selinux_context = "/sys/fs/selinux/context";
 
@@ -255,7 +258,7 @@ static int ksu_prepare_fake_status_page(void)
 }
 
 static int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp) __read_mostly = nullptr;
-static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *filp)
+__nocfi asmlinkage int ksu_sel_open_handle_status(struct inode *inode, struct file *filp)
 {
 	int ret = sel_open_handle_status_fn(inode, filp);
 	if (ret)
@@ -277,6 +280,9 @@ static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *
 
 static void ksu_init_hook_sel_handle_status_ops_open(void)
 {
+	if (!!READ_ONCE(sel_open_handle_status_fn))
+		return;
+
 	struct path path;
 	const char *selinux_status = "/sys/fs/selinux/status";
 
