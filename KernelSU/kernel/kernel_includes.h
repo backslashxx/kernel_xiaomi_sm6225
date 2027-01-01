@@ -145,8 +145,16 @@
 #include <crypto/sha.h>
 #endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)
-#include <linux/overflow.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+#include <linux/task_work.h>
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0)
+#include <linux/lsm_hooks.h>
+#endif
+
+#ifdef CONFIG_KPROBES
+#include <linux/kprobes.h>
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
@@ -166,22 +174,6 @@
 #include <linux/sched/signal.h>
 #include <linux/sched/task.h>
 #include <linux/sched/user.h>
-#endif
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
-#include <linux/hashtable.h>
-#endif
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
-#include <linux/task_work.h>
-#endif
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0)
-#include <linux/lsm_hooks.h>
-#endif
-
-#ifdef CONFIG_KPROBES
-#include <linux/kprobes.h>
 #endif
 
 #ifndef __ro_after_init
@@ -214,6 +206,18 @@
 
 #ifndef __has_attribute
 #define __has_attribute(x) (0)
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
+#include <linux/hashtable.h>
+#else
+#include "external/linux_hashtable.h"
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 18, 0)
+#include <linux/overflow.h>
+#else
+#include "external/linux_overflow.h"
 #endif
 
 /**
@@ -426,6 +430,7 @@ typedef unsigned __int128 uint128_t;
  * - reinterpret func as fn_src, calls func, functions known at comptime, direct calls
  *
  * This is not undefined behavior. This is a negotiation with the compiler.
+ * NOTE: __builtin_bit_cast is only usable on -x c++ on gcc.
  */
 #define reinterpret_as(__type_t, _var)	(*(__type_t __may_alias *)(void __may_alias *)&(_var))
 #define reinterpret_fptr(fn_src, fptr)	reinterpret_as(typeof(fn_src) *, (fptr))

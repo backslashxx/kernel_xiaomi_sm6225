@@ -49,14 +49,14 @@ static __always_inline bool should_hide_selinux(void)
 // selinux_setprocattr handler
 static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *value, size_t size)
 {
-	if (!should_hide_selinux())
-		return 0;
-
 	if (!size || !name)
 		return 0;
 
 	constexpr char c[] = "current";
 	if (!!memcmp_inline(name, c, sizeof(c)))
+		return 0;
+
+	if (!should_hide_selinux())
 		return 0;
 
 	char *str = (char *)value;
@@ -66,22 +66,23 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!ksu_should_destroy_context(str, size, true))
 		return 0;
 
-	pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
+
 	replace_after_second_colon(str, size);
 	return 0;
 }
 
 static __always_inline int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size)
 {
-	if (!should_hide_selinux())
-		return 0;
-
 	if (!size|| !name)
 		return 0;
 
-//	pr_info("%s: name: %s value: %s sz: %u \n", __func__, name, (char *)value, size);
 	constexpr char c[] = "security.selinux";
 	if (!!memcmp_inline(name, c, sizeof(c)))
+		return 0;
+
+	if (!should_hide_selinux())
 		return 0;
 
 	char *str = (char *)value;
@@ -103,8 +104,9 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, const void
 		audit_log_end(ab);
 	}
 #endif
-	// destroy
-	pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
+
 	replace_after_second_colon(str, size);
 	return 0;
 }
@@ -135,14 +137,16 @@ __nocfi asmlinkage ssize_t ksu_selinux_transaction_write(struct file *file, cons
 
 	kbuf[len] = 0;
 	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
-		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+			pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 		replace_after_second_colon(kbuf, len);
 		(void)copy_to_user(buf, kbuf, len);
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
-		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+			pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 		replace_after_second_colon(kbuf, len);
 		(void)copy_to_user(buf, kbuf, len);
@@ -272,8 +276,8 @@ __nocfi asmlinkage int ksu_sel_open_handle_status(struct inode *inode, struct fi
 		return ret;
 
 	filp->private_data = ksu_fake_status_page;
-
-	pr_info_ratelimited("selinux_hide: sel_open_handle_status: served fake_page\n");
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info_ratelimited("selinux_hide: sel_open_handle_status: served fake_page\n");
 	return ret;
 }
 #undef ksu_selinux_kernel_status_page
@@ -396,7 +400,7 @@ static const struct ksu_feature_handler selinux_hide_handler = {
 
 void __init ksu_selinux_hide_init()
 {
-	ksu_selinux_hide_alloc_hazptr_slot();
+	sh_init_hazptr_slot();
 
 	// we init this on a kthread
 	kworker_poll(ksu_selinux_hide_init_thread, nullptr, 1000);

@@ -36,22 +36,15 @@ static struct ksu_hide_buf *ksu_hide_rule_list __read_mostly = nullptr;
 
 static DEFINE_MUTEX(selinux_hide_list_mutex);
 
-static struct ksu_hide_buf *__percpu *ksu_selinux_hide_hazptr_slot __read_mostly = nullptr;
+static DEFINE_PER_CPU(struct ksu_hide_buf *, ksu_selinux_hide_hazptr_slot);
 
-static void ksu_selinux_hide_alloc_hazptr_slot(void)
+static void sh_init_hazptr_slot(void)
 {
-	ksu_selinux_hide_hazptr_slot = alloc_percpu(struct ksu_hide_buf *);
-
-	// asshole assert nofail.
-	if (!ksu_selinux_hide_hazptr_slot) {
-		__builtin_trap();
-		__builtin_unreachable();
-	}
-
 	unsigned int cpu;
 	for_each_possible_cpu(cpu) {
-		struct ksu_hide_buf **slot = per_cpu_ptr(ksu_selinux_hide_hazptr_slot, cpu);
+		struct ksu_hide_buf **slot = per_cpu_ptr(&ksu_selinux_hide_hazptr_slot, cpu);
 		pr_info("selinux_hide: hazptr_slot: 0x%lx cpu: %u \n", (uintptr_t)slot, cpu );
+		*slot = nullptr;
 	}
 }
 
@@ -60,7 +53,7 @@ static struct ksu_hide_buf *sh_get_buf(struct ksu_hide_buf **buf_p)
 {
 	// reader has to pin its own slot
 	preempt_disable();
-	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
+	struct ksu_hide_buf **slot = this_cpu_ptr(&ksu_selinux_hide_hazptr_slot);
 	struct ksu_hide_buf *buf;
 
 check_buf:
@@ -84,7 +77,7 @@ check_buf:
 
 static void sh_put_buf(struct ksu_hide_buf **unused)
 {
-	struct ksu_hide_buf **slot = this_cpu_ptr(ksu_selinux_hide_hazptr_slot);
+	struct ksu_hide_buf **slot = this_cpu_ptr(&ksu_selinux_hide_hazptr_slot);
 	__atomic_store_n(slot, nullptr, __ATOMIC_RELEASE);
 	
 	preempt_enable();
@@ -102,7 +95,7 @@ static void sh_hazptr_free(struct ksu_hide_buf *old_ptr)
 	// if a reader sleeps while owning a hazard slot, your phone is now a hand warmer.
 	unsigned int cpu;
 	for_each_possible_cpu(cpu) {
-		struct ksu_hide_buf **slot = per_cpu_ptr(ksu_selinux_hide_hazptr_slot, cpu);
+		struct ksu_hide_buf **slot = per_cpu_ptr(&ksu_selinux_hide_hazptr_slot, cpu);
 		while (__atomic_load_n(slot, __ATOMIC_ACQUIRE) == old_ptr)
 			cpu_relax();
 	}
@@ -220,22 +213,26 @@ static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 	return;
 }
 
-// NOTE: https://godbolt.org/z/v1oxq4jWv
-// ct code too much of a meme, we skip it
 static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
 {
-	if (!str || !limit_in)
+https://godbolt.org/z/v1oxq4jWv
+	__builtin_prefetch(ksu_hide_type_list);
+	__builtin_prefetch(ksu_hide_rule_list);
+	barrier();
+
+	if (unlikely(!str || !limit_in))
 		return false;
 
 	// kick_all_cpus_sync();
 
 	// normalize input up to \0
 	size_t limit = strnlen(str, limit_in);
-	if (!limit) // null first char?!
+	if (unlikely(!limit)) // null first char?!
 		return false;
 
 	const char *space = strnchr(str, limit, ' ');
 
+	volatile bool ret = false;
 	scope_once() {
 		struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
 		if (unlikely(!type_buf))
@@ -254,20 +251,15 @@ static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_i
 			const char *current_entry = type_buf->data + offset;
 
 			if (strnstr(str, current_entry, test_limit))
-				return true;
+				ret = true;
 
 			offset = offset + strlen(current_entry) + 1;
 		}
 	}
 
-check_rule:
-	if (types_only)
-		return false;
-
-	// double strstr
 	const char *str2 = space;
-	if (!str2)
-		return false;
+	if (!str2 || types_only || ret)
+		goto exit; // quick ret for types
 
 	scope_once() {
 		struct ksu_hide_buf *rule_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_rule_list);
@@ -283,12 +275,13 @@ check_rule:
 			size_t tgt_sz = strlen(tgt_rule) + 1;
 
 			if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str) - 1))
-				return true;
+				ret = true;
 
 			offset = offset + src_sz + tgt_sz;
 		}
 	}
-	return false;
+exit:
+	return ret;
 }
 
 static __always_inline void replace_after_second_colon(char *str, size_t bound)
@@ -296,16 +289,18 @@ static __always_inline void replace_after_second_colon(char *str, size_t bound)
 	if (!str)
 		return;
 
-	const char *first = __builtin_memchr(str, ':', bound);
+	const char *first = memchr(str, ':', bound);
 	if (!first)
 		return;
 
-	char *second = __builtin_memchr(first + 1, ':', bound - (first + 1 - str));
+	char *second = memchr(first + 1, ':', bound - (first + 1 - str));
 	if (!second || !second[1] || !second[2])
 		return;
 
-	second[1] = (second[1] == 'z') ? 'y' : 'z';
-	second[2] = second[1];
+	if (second[2] != second[1])
+		second[2] = second[1];
+	else
+		second[2] = second[1] = (second[1] != 'j') ? 'j' : 'k';
 }
 
 #pragma GCC diagnostic push
