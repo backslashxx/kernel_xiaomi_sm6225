@@ -149,15 +149,15 @@ static void *__serialize_policydb(struct policydb *db, size_t *len)
 }
 DEFINE_SCOPE_EXIT(policydb_destroy, struct policydb *);
 
-#ifdef CONFIG_KSU_DEBUG	// stress test, feels overkill, retry loop seems enough
+// stress test
 // cat /sys/fs/selinux/policy > /tmp/pol && sz=$(stat -c %s /tmp/pol) && while true; do dd if=/tmp/pol of=/sys/fs/selinux/load bs="$sz" count=1 2>/dev/null; done
 // while true; do ksud sepolicy patch "allow shell shell file read"; done
 // dmesg -w | grep "sepolicy:"
 
-static void *sel_write_load_fn __read_mostly = nullptr; // TODO: BL hook sel_write_load->security_load_policy
+static void *sel_write_load_fn __read_mostly = nullptr; // NOTE: we can also BL hook sel_write_load->security_load_policy
 __nocfi asmlinkage ssize_t ksu_sel_write_load(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
 {
-	lock_guard(mutex, &selinux_rules_mutex);
+	lock_guard(mutex, &selinux_rules_mutex); // so that our patching is exclusive to userspace
 	return reinterpret_fptr(ksu_sel_write_load, sel_write_load_fn)(file, buf, count, ppos);
 }
 
@@ -191,10 +191,6 @@ static void ksu_init_hook_sel_load_ops_write(void)
 bail_out:
 	path_put(&path);
 }
-#else 
-#define ksu_init_hook_sel_load_ops_write() do { } while(0)
-#endif // CONFIG_KSU_DEBUG
-
 #endif // < 5.10
 
 static int apply_kernelsu_rules_fn(void *ptr)
@@ -390,10 +386,8 @@ retry:;	// WARNING: unlimited retries :p
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return; // security_load_policy already resets cache
 	}
-#ifndef ksu_init_hook_sel_load_ops_write
-	goto retry; // tets
-#endif
 	pr_info("sepolicy: fallback to pause_machine\n");
+	// probably useless now, this is only kept as an insurance.
 
 	pause_machine(apply_kernelsu_rules_fn, (void *)db);
 
@@ -922,9 +916,6 @@ retry:;
 		pr_info("sepolicy: security_load_policy ok (%zu -> %zu bytes)\n", len, out_len);
 		return success_cmd_count;
 	}
-#ifndef ksu_init_hook_sel_load_ops_write
-	goto retry; // tets
-#endif
 	pr_info("sepolicy: fallback to pause_machine\n");
 
 	// this gets mutated to new_db on duplicate+swap above
