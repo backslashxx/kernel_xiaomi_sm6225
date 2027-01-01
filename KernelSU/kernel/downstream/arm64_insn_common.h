@@ -53,6 +53,7 @@ static_assert(1 == 0, "LE only!");
 extern struct mutex text_mutex;
 static struct mutex *text_mutex_p = &text_mutex;
 
+// caller handles synchronization
 static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 {
 	uintptr_t writable_page;
@@ -66,11 +67,21 @@ static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 	uintptr_t offset = addr & ~PAGE_MASK;
 	void *target = (void *)(writable_page + offset);
 
-	ret = copy_to_kernel_nofault(target, &insn, sizeof(insn));
-	if (ret)
-		return ret;
+	without(preempt);
+	without(local_irq);
+	if (copy_to_kernel_nofault(target, &insn, sizeof(insn)))
+		return -EFAULT;
+
 	__clear_cache_range(addr_in, sizeof(insn));
-	return ret;
+
+	volatile uint32_t verify = 0; // paranoia
+	if (copy_from_kernel_nofault(&verify, addr_in, sizeof(verify)))
+		return -EFAULT;
+
+	if (verify != insn)
+		 return -EIO;		
+
+	return 0;
 }
 
 // NOTE: caller must hold text_mutex
@@ -104,6 +115,16 @@ static void flush_caches_byref(void *pptr)
 	flush_caches(*(volatile void **)pptr);
 }
 
+static int write_single_insn(void *data)
+{
+	struct insn_write_single {
+		void *addr;
+		uint32_t insn;
+	};
+	struct insn_write_single *arg = data;
+	return vmap_patch_u32_nosync(arg->addr, arg->insn);
+}
+
 static int write_insns_in_same_page(void *data)
 {
 	struct insn_write_multi {
@@ -119,31 +140,25 @@ static int write_insns_in_same_page(void *data)
 	u32 *insns = args->insns;
 	int cnt = args->cnt;
 
-	int ret = -EFAULT;
-	preempt_disable();
-	local_irq_disable();
+	without(preempt);
+	without(local_irq);
 	for (int i = 0; i < cnt; i++) {
-		ret = -EFAULT;
 		uintptr_t offset = (uintptr_t)addrs[i] & ~PAGE_MASK;
 		uint32_t *target = (uint32_t *)(writable_page + offset);	
-		if (copy_to_kernel_nofault((void *)target, &insns[i], sizeof(uint32_t)))
-			break;
-		__clear_cache_range(addrs[i], 4);
-		ret = 0;
-	}
-	local_irq_enable();
-	preempt_enable();
-	return ret;
-}
 
-static int write_single_insn(void *data)
-{
-	struct insn_write_single {
-		void *addr;
-		uint32_t insn;
-	};
-	struct insn_write_single *arg = data;
-	return vmap_patch_u32_nosync(arg->addr, arg->insn);
+		if (copy_to_kernel_nofault((void *)target, &insns[i], sizeof(uint32_t)))
+			return -EFAULT;
+
+		__clear_cache_range(addrs[i], 4);
+
+		volatile uint32_t verify = 0;
+		if (copy_from_kernel_nofault(&verify, addrs[i], sizeof(verify)))
+			return -EFAULT;
+
+		if (verify != insns[i])
+			 return -EIO;		
+	}
+	return 0;
 }
 
 static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
