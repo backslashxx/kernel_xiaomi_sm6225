@@ -75,7 +75,7 @@ static int vmap_patch_u32_nosync(void *addr_in, uint32_t insn)
 	__clear_cache_range(addr_in, sizeof(insn));
 
 	volatile uint32_t verify = 0; // paranoia
-	if (copy_from_kernel_nofault(&verify, addr_in, sizeof(verify)))
+	if (copy_from_kernel_nofault((void *)&verify, addr_in, sizeof(verify)))
 		return -EFAULT;
 
 	if (verify != insn)
@@ -152,7 +152,7 @@ static int write_insns_in_same_page(void *data)
 		__clear_cache_range(addrs[i], 4);
 
 		volatile uint32_t verify = 0;
-		if (copy_from_kernel_nofault(&verify, addrs[i], sizeof(verify)))
+		if (copy_from_kernel_nofault((void *)&verify, addrs[i], sizeof(verify)))
 			return -EFAULT;
 
 		if (verify != insns[i])
