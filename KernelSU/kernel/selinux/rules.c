@@ -168,28 +168,26 @@ static void ksu_init_hook_sel_load_ops_write(void)
 
 	struct path path;
 	const char *selinux_load = "/sys/fs/selinux/load";
-	int error = kern_path(selinux_load, LOOKUP_FOLLOW, &path);
-	if (error) {
-		pr_info("sepolicy: kern_path %s err: %d\n", selinux_load, error);
+	int ret = kern_path(selinux_load, LOOKUP_FOLLOW, &path);
+	if (ret) {
+		pr_info("sepolicy: kern_path: %s err: %d\n", selinux_load, ret);
 			return;
 	}
 
-	pr_info("sepolicy: kern_path %s ok!\n", selinux_load);
+	scope_exit(path_put, &path);
+	pr_info("sepolicy: kern_path: %s ok!\n", selinux_load);
 	if (!path.dentry || !d_inode(path.dentry))
-		goto bail_out;
+		return;
 
 	struct file_operations *fops = (struct file_operations *)d_inode(path.dentry)->i_fop;
 	if (!fops || !fops->write)
-		goto bail_out;
+		return;
 	
 	pr_info("sepolicy: found sel_load_ops->write at 0x%lx\n", (uintptr_t)fops->write);
 	patch_ptr_slot_kick_cpu((void **)&sel_write_load_fn, (void *)fops->write);
 
-	int ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_sel_write_load);
+	ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_sel_write_load);
 	pr_info("sepolicy: sel_load_ops->write hijack ret: %d\n", ret);
-
-bail_out:
-	path_put(&path);
 }
 #endif // < 5.10
 
@@ -345,7 +343,6 @@ retry:;	// WARNING: unlimited retries :p
 			break;
 
 		scope_exit(kvfree, new_db);
-
 		struct policy_file fp = { .data = in_data, .len = len };
 		if (!!policydb_read(new_db, &fp))
 			break;
@@ -374,7 +371,7 @@ retry:;	// WARNING: unlimited retries :p
 		 */
 		uint64_t verify = chibihash64(db, sizeof(*db), 0);
 		if (snapshot != verify) {
-			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%016llxllx verify: 0x%016llx\n", snapshot, verify);
+			pr_info("sepolicy: db changed during dup! retry! snapshot: 0x%016llx verify: 0x%016llx\n", snapshot, verify);
 			goto retry;
 		}
 
@@ -881,7 +878,6 @@ retry:;
 			break;
 
 		scope_exit(kvfree, new_db);
-
 		struct policy_file fp = { .data = in_data, .len = len };
 		if (!!policydb_read(new_db, &fp))
 			break;

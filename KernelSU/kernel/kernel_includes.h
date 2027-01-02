@@ -466,9 +466,9 @@ static __always_inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
 // preempt/local_irq guard? maybe cpu_botplug too
 static __always_inline void __preempt_cleanup(int *unused) { preempt_enable(); }
 static __always_inline void __local_irq_cleanup(int *unused) { local_irq_enable(); }
-#define without_impl(type, var)	\
-	for (int var __attribute__((cleanup(__##type##_cleanup))) = ({ type##_disable(); 1; }); var; var = 0)
-#define without(type)		without_impl(type, __rnd_dummy_var)
+#define without_impl(type, __var)	\
+			int __var __attribute__((cleanup(__##type##_cleanup))) = ({ type##_disable(); 0; })
+#define without(type)	without_impl(type, __rnd_dummy_var)
 
 // #define with_preempt_off_impl(var)	for (int var = (preempt_disable(), 1); var; var = (preempt_enable(), 0))
 // #define with_preempt_off()		with_preempt_off_impl(__rnd_dummy_var)

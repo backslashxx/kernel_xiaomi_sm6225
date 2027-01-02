@@ -15,9 +15,11 @@
 static void ksu_init_hook_transaction_ops_write(void);
 static void ksu_init_hook_sel_handle_status_ops_open(void);
 
+// fwd decl
 static void ksu_decide_inode_setxattr(bool sh_hooked);
-static bool ksu_selinux_hide_enabled __read_mostly;
 static struct page *ksu_fake_status_page __read_mostly;
+static bool ksu_selinux_hide_enabled __read_mostly;
+static bool ksu_selinux_hide_dmesg __read_mostly;
 static __always_inline bool should_hide_selinux(void);
 
 #if defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
@@ -43,7 +45,7 @@ asmlinkage struct page *sh_selinux_kernel_status_page(struct selinux_state *stat
 	if (unlikely(!ksu_fake_status_page))
 		return status;
 
-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+	if (unlikely(ksu_selinux_hide_dmesg))
 		pr_info_ratelimited("selinux_hide: selinux_kernel_status_page: served fake_page\n");
 	return ksu_fake_status_page;
 }
@@ -61,7 +63,7 @@ asmlinkage struct page *sh_selinux_kernel_status_page(void)
 	if (unlikely(!ksu_fake_status_page))
 		return status;
 
-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+	if (unlikely(ksu_selinux_hide_dmesg))
 		pr_info_ratelimited("selinux_hide: selinux_kernel_status_page: served fake_page\n");
 	return ksu_fake_status_page;
 }
@@ -97,13 +99,13 @@ asmlinkage char *sh_simple_transaction_get(struct file *file, const char __user 
 	ino_t ino = file_inode(file)->i_ino;
 
 	if (ino == SEL_CONTEXT && ksu_should_destroy_context(data, size, true)) {
-		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		if (unlikely(ksu_selinux_hide_dmesg))
 			pr_info_ratelimited("selinux_hide: simple_transaction_get: context: destroy: %s \n", data);
 		replace_after_second_colon(data, size);
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(data, size, false)) {
-		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		if (unlikely(ksu_selinux_hide_dmesg))
 			pr_info_ratelimited("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
 		replace_after_second_colon(data, size);
 	}
@@ -185,7 +187,7 @@ static __always_inline int replace_scontext(char *scontext_copy, const char **sc
 	if (!ksu_should_destroy_context(*scontext, scontext_len, true))
 		return 0;
 
-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+	if (unlikely(ksu_selinux_hide_dmesg))
 		pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, *scontext);
 
 	if (scontext_len > max_copy) {

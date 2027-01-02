@@ -30,6 +30,7 @@
 
 // enabled by default
 static bool ksu_selinux_hide_enabled __read_mostly = true;
+static bool ksu_selinux_hide_dmesg __read_mostly = false;
 static __always_inline bool should_hide_selinux(void)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
@@ -66,7 +67,7 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!ksu_should_destroy_context(str, size, true))
 		return 0;
 
-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+	if (unlikely(ksu_selinux_hide_dmesg))
 		pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
 
 	replace_after_second_colon(str, size);
@@ -104,7 +105,7 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, const void
 		audit_log_end(ab);
 	}
 #endif
-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+	if (unlikely(ksu_selinux_hide_dmesg))
 		pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
 
 	replace_after_second_colon(str, size);
@@ -137,7 +138,7 @@ __nocfi asmlinkage ssize_t ksu_selinux_transaction_write(struct file *file, cons
 
 	kbuf[len] = 0;
 	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
-		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		if (unlikely(ksu_selinux_hide_dmesg))
 			pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 		replace_after_second_colon(kbuf, len);
@@ -145,7 +146,7 @@ __nocfi asmlinkage ssize_t ksu_selinux_transaction_write(struct file *file, cons
 	}
 
 	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
-		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		if (unlikely(ksu_selinux_hide_dmesg))
 			pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
 		replace_after_second_colon(kbuf, len);
@@ -190,33 +191,30 @@ static void ksu_init_hook_transaction_ops_write(void)
 	if (!!READ_ONCE(selinux_transaction_write_fn))
 		return;
 
+	int ret;
 	struct path path;
 	const char *selinux_context = "/sys/fs/selinux/context";
-
-	scoped_with_init_fs() {
-		int error = kern_path(selinux_context, LOOKUP_FOLLOW, &path);
-		if (error) {
-			pr_info("selinux_hide: kern_path err: %d\n", error);
-			return;
-		}
+	scoped_with_init_fs()
+		ret = kern_path(selinux_context, LOOKUP_FOLLOW, &path);
+	if (ret) {
+		pr_info("selinux_hide: kern_path: %s err: %d\n", selinux_context, ret);
+		return;
 	}
 
-	pr_info("selinux_hide: kern_path %s ok!\n", selinux_context);
+	scope_exit(path_put, &path);
+	pr_info("selinux_hide: kern_path: %s ok!\n", selinux_context);
 	if (!path.dentry || !d_inode(path.dentry))
-		goto bail_out;		
+		return;
 
 	struct file_operations *fops = (struct file_operations *)d_inode(path.dentry)->i_fop;
 	if (!fops || !fops->write)
-		goto bail_out;
+		return;
 
 	pr_info("selinux_hide: found transaction_ops->write at 0x%lx \n", (uintptr_t)fops->write);
 	patch_ptr_slot_kick_cpu((void **)&selinux_transaction_write_fn, (void *)fops->write);
 
-	int ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_selinux_transaction_write);
+	ret = patch_ro_slot((uintptr_t)&fops->write, (uintptr_t)ksu_selinux_transaction_write);
 	pr_info("selinux_hide: transaction_ops->write hijack ret: %d\n", ret);
-
-bail_out:
-	path_put(&path);
 }
 
 // sel_open_handle_status hijack
@@ -276,7 +274,7 @@ __nocfi asmlinkage int ksu_sel_open_handle_status(struct inode *inode, struct fi
 		return ret;
 
 	filp->private_data = ksu_fake_status_page;
-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+	if (unlikely(ksu_selinux_hide_dmesg))
 		pr_info_ratelimited("selinux_hide: sel_open_handle_status: served fake_page\n");
 	return ret;
 }
@@ -287,33 +285,30 @@ static void ksu_init_hook_sel_handle_status_ops_open(void)
 	if (!!READ_ONCE(sel_open_handle_status_fn))
 		return;
 
+	int ret;
 	struct path path;
 	const char *selinux_status = "/sys/fs/selinux/status";
-
-	scoped_with_init_fs() {
-		int error = kern_path(selinux_status, LOOKUP_FOLLOW, &path);
-		if (error) {
-			pr_info("selinux_hide: kern_path err: %d\n", error);
-			return;
-		}
+	scoped_with_init_fs()
+		ret = kern_path(selinux_status, LOOKUP_FOLLOW, &path);
+	if (ret) {
+		pr_info("selinux_hide: kern_path: %s err: %d\n", selinux_status, ret);
+		return;
 	}
 
-	pr_info("selinux_hide: kern_path %s ok!\n", selinux_status);
+	scope_exit(path_put, &path);
+	pr_info("selinux_hide: kern_path: %s ok!\n", selinux_status);
 	if (!path.dentry || !d_inode(path.dentry))
-		goto bail_out;	
+		return;
 
 	struct file_operations *fops = (struct file_operations *)d_inode(path.dentry)->i_fop;
 	if (!fops || !fops->open)
-		goto bail_out;
+		return;
 
 	pr_info("selinux_hide: found sel_handle_status_ops->open at 0x%lx\n", (uintptr_t)fops->open);
 	patch_ptr_slot_kick_cpu((void **)&sel_open_handle_status_fn, (void *)fops->open);
 
-	int ret = patch_ro_slot((uintptr_t)&fops->open, (uintptr_t)ksu_sel_open_handle_status);
+	ret = patch_ro_slot((uintptr_t)&fops->open, (uintptr_t)ksu_sel_open_handle_status);
 	pr_info("selinux_hide: sel_handle_status_ops->open hijack ret: %d\n", ret);
-
-bail_out:
-	path_put(&path);
 }
 
 // init kthread
@@ -376,6 +371,13 @@ static int selinux_hide_feature_set(u64 value)
 	scope_once() {
 		struct ksu_hide_buf *buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_rule_list);
 		if (buf) pr_info("selinux_hide: rule_list: %zu / %zu \n", buf->len, ksize(buf));
+	}
+
+	// double enable to toggle.
+	if (ksu_selinux_hide_enabled && ksu_boot_completed) {
+		if (ksu_selinux_hide_dmesg) ksu_selinux_hide_dmesg = false;
+		else ksu_selinux_hide_dmesg = true;
+		pr_info("selinux_hide: dmesg logging %s!\n", ksu_selinux_hide_dmesg ? "enabled" : "disabled");
 	}
 
 	if (enable == ksu_selinux_hide_enabled)

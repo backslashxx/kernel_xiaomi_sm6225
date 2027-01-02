@@ -115,25 +115,26 @@ static void flush_caches_byref(void *pptr)
 	flush_caches(*(volatile void **)pptr);
 }
 
+struct insn_write_single {
+	void *addr;
+	uint32_t insn;
+};
+
+struct insn_write_multi {
+	uintptr_t writable_p;
+	void **addrs;
+	u32 *insns;
+	int cnt;
+};
+
 static int write_single_insn(void *data)
 {
-	struct insn_write_single {
-		void *addr;
-		uint32_t insn;
-	};
 	struct insn_write_single *arg = data;
 	return vmap_patch_u32_nosync(arg->addr, arg->insn);
 }
 
 static int write_insns_in_same_page(void *data)
 {
-	struct insn_write_multi {
-		uintptr_t writable_p;
-		void **addrs;
-		u32 *insns;
-		int cnt;
-	};
-
 	struct insn_write_multi *args = data;
 	uintptr_t writable_page = args->writable_p;
 	void **addrs = args->addrs;
@@ -172,12 +173,6 @@ static int arm64_insn_patch_text(void *addrs[], u32 insns[], int cnt)
 	if (cnt > 1)
 		goto multi_insn;
 
-	// fast path for single insn
-	struct insn_write_single {
-		void *addr;
-		uint32_t insn;
-	};
-
 	struct insn_write_single arg = {
 		.addr = addrs[0],
 		.insn = insns[0]
@@ -202,13 +197,6 @@ multi_insn:; // only allows multi-insn patching that are in same page!
 		return ret;
 
 	scope_exit(rwpage_put, (void *)writable_page);
-	struct insn_write_multi {
-		uintptr_t writable_p;
-		void **addrs;
-		u32 *insns;
-		int cnt;
-	};
-
 	struct insn_write_multi args = {
 		.writable_p = writable_page,
 		.addrs = &addrs[0],

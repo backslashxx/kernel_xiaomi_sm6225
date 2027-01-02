@@ -11,7 +11,8 @@
 #ifndef __KSU_H_SLOW_AVC_AUDIT_HOOK
 #define __KSU_H_SLOW_AVC_AUDIT_HOOK
 
-static bool ksu_selinux_hide_enabled;
+static bool ksu_selinux_hide_enabled __read_mostly;
+static bool ksu_selinux_hide_dmesg __read_mostly;
 static u32 cached_su_sid;
 static u32 priv_app_sid __read_mostly = 0;
 
@@ -39,7 +40,10 @@ static __always_inline void ksu_slow_avc_audit_inline(u32 *tsid)
 	if (*tsid != cached_su_sid)
 		return;
 
-	pr_info_ratelimited("selinux_hide: slow_avc_audit: replace tsid: %u with priv_app_sid: %u\n", *tsid, priv_app_sid);
+	// this doesnt matter, just for uniformity.
+	if (unlikely(ksu_selinux_hide_dmesg))
+		pr_info_ratelimited("selinux_hide: slow_avc_audit: replace tsid: %u with priv_app_sid: %u\n", *tsid, priv_app_sid);
+
 	*tsid = priv_app_sid;
 }
 

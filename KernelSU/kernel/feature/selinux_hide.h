@@ -215,11 +215,15 @@ static void ksu_add_shit_to_list(u32 cmd, const char *args[])
 
 static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
 {
-https://godbolt.org/z/v1oxq4jWv
+	/**
+	 * bribe the prefetcher so that theres no L1 miss
+	 * if we remove these on armv8.2+ (likely any OoOE), L1 can snitch.
+	 * not really needed for ordered (A53, A73) but it won't hurt.
+	 */
 	__builtin_prefetch(ksu_hide_type_list);
 	__builtin_prefetch(ksu_hide_rule_list);
-	barrier();
 
+	barrier(); // unconditional.
 	if (unlikely(!str || !limit_in))
 		return false;
 
@@ -230,8 +234,8 @@ https://godbolt.org/z/v1oxq4jWv
 	if (unlikely(!limit)) // null first char?!
 		return false;
 
+	// https://godbolt.org/z/v1oxq4jWv
 	const char *space = strnchr(str, limit, ' ');
-
 	volatile bool ret = false;
 	scope_once() {
 		struct ksu_hide_buf *type_buf __cleanup(sh_put_buf) = sh_get_buf(&ksu_hide_type_list);
@@ -274,7 +278,9 @@ https://godbolt.org/z/v1oxq4jWv
 			const char *tgt_rule = src_rule + src_sz;
 			size_t tgt_sz = strlen(tgt_rule) + 1;
 
-			if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str) - 1))
+			bool cond1 = strnstr(str, src_rule, str2 - str);
+			bool cond2 = strnstr(str2 + 1, tgt_rule, limit - (str2 - str) - 1);
+			if (cond1 && cond2)
 				ret = true;
 
 			offset = offset + src_sz + tgt_sz;
